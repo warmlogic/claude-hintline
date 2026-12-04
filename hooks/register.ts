@@ -108,7 +108,7 @@ export const register: Register = on => {
   // A turn moves the context and rate-limit figures, and picks up a model or settings change.
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    compactWindow = (await readCompactWindow($)) ?? compactWindow
+    if (e.agentId === undefined) compactWindow = (await readCompactWindow($)) ?? compactWindow
     await refresh($, missCause, compactWindow)
     return result
   })
