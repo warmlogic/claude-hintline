@@ -96,10 +96,8 @@ export function visibleLimits(limits: readonly Limit[]): Limit[] {
  * goes unseen.
  */
 export function newMissCause(previous: readonly string[] | undefined, current: readonly string[] | undefined): string | undefined {
-  if (current === undefined) return undefined
-  if (previous !== undefined && previous.length === current.length && previous.every((cause, i) => cause === current[i])) {
-    return undefined
-  }
+  // Codes hold no commas, so the joined string compares by value
+  if (current === undefined || String(current) === String(previous)) return undefined
   return current.find(cause => !NON_CHANGE_CAUSES.has(cause))
 }
 

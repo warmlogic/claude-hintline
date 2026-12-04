@@ -48,14 +48,12 @@ export const register: Register = on => {
   // miss is told from. Kept out of the atom, whose write is skipped when the text is unchanged.
   let missCause: string | undefined
   let missBaseline: readonly string[] | undefined
-  let isBaselineSeeded = false
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     try {
       // Seed from whatever is there, so a resumed session's old miss never shows as new
       missBaseline = (await $.session.usage()).promptCache?.lastMissCauses
-      isBaselineSeeded = true
     } catch (error) {
       $.ui.log(`hintline: could not read the cache baseline (${error instanceof Error ? error.message : String(error)})`)
     }
@@ -73,9 +71,8 @@ export const register: Register = on => {
     if (e.agentId === undefined && result.usage !== null) {
       try {
         const current = (await $.session.usage()).promptCache?.lastMissCauses
-        if (isBaselineSeeded) missCause = newMissCause(missBaseline, current) ?? missCause
+        missCause = newMissCause(missBaseline, current) ?? missCause
         missBaseline = current
-        isBaselineSeeded = true
       } catch (error) {
         $.ui.log(`hintline: could not read the cache misses (${error instanceof Error ? error.message : String(error)})`)
       }
