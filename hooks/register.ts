@@ -74,7 +74,7 @@ export const register: Register = on => {
     } catch (error) {
       $.ui.log(`hintline: could not read the cache baseline (${error instanceof Error ? error.message : String(error)})`)
     }
-    compactWindow = await readCompactWindow($)
+    compactWindow = (await readCompactWindow($)) ?? compactWindow
     await refresh($, missCause, compactWindow)
     $.clock.every(COUNTDOWN_REFRESH_MS, () => void refresh($, missCause, compactWindow))
     return result
@@ -108,7 +108,7 @@ export const register: Register = on => {
   // A turn moves the context and rate-limit figures, and picks up a model or settings change.
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    compactWindow = await readCompactWindow($)
+    compactWindow = (await readCompactWindow($)) ?? compactWindow
     await refresh($, missCause, compactWindow)
     return result
   })
