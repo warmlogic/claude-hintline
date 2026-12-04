@@ -98,6 +98,16 @@ describe('usageLine', () => {
   test('drops the countdown once the window has reset', async () => {
     expect(usageLine({ limits: [{ kind: 'five_hour', percent: 30, resetsInMs: -5 }] })).toBe('5h: 30%')
   })
+  test('tags the model with its full window', async () => {
+    expect(usageLine({ model: 'claude-opus-5-5', modelWindowTokens: 1_000_000 })).toBe('Opus 5.5 (1M)')
+    expect(
+      usageLine({ model: 'claude-sonnet-5-5', modelWindowTokens: 200_000, usedTokens: 50_000, windowTokens: 200_000 }),
+    ).toBe('Sonnet 5.5 (200k) · 50k/200k')
+  })
+  test('adds no tag without a window or a model', async () => {
+    expect(usageLine({ model: 'claude-opus-5-5' })).toBe('Opus 5.5')
+    expect(usageLine({ modelWindowTokens: 1_000_000 })).toBe('')
+  })
   test('drops what is unknown', async () => {
     expect(usageLine({ model: 'Sonnet' })).toBe('Sonnet')
     expect(usageLine({})).toBe('')

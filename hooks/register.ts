@@ -35,6 +35,7 @@ async function measure($: Engine, missCause: string | undefined, compactWindow: 
       recacheTokens: cache.recacheTokens,
       missCause,
     },
+    modelWindowTokens: figures.context.window,
     usedTokens: figures.context.tokens,
     windowTokens: compactWindow ?? figures.context.window,
     limits: figures.rateLimits.map(limit => ({

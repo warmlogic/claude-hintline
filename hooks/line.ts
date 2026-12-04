@@ -125,7 +125,7 @@ function cachePart(cache: Usage['cache']): string | undefined {
 }
 
 /**
- * `⚠ hand off · Opus 5.5 · 317k/400k · cache 51m · 5h: 63% ↺1h44m`, each part
+ * `⚠ hand off · Opus 5.5 (1M) · 317k/400k · cache 51m · 5h: 63% ↺1h44m`, each part
  * dropped when unknown; the cache part also while a turn runs, since each
  * request renews the cache.
  */
@@ -135,7 +135,10 @@ export function usageLine(usage: Usage, isWorking = false): string {
   const { usedTokens, windowTokens } = usage
   const hasContext = usedTokens !== undefined && windowTokens !== undefined
   if (hasContext && usedTokens >= windowTokens * HANDOFF_WINDOW_SHARE) parts.push('⚠ hand off')
-  if (usage.model) parts.push(prettyModel(usage.model))
+  if (usage.model) {
+    const { modelWindowTokens } = usage
+    parts.push(modelWindowTokens === undefined ? prettyModel(usage.model) : `${prettyModel(usage.model)} (${tokens(modelWindowTokens)})`)
+  }
   if (hasContext) parts.push(`${tokens(usedTokens)}/${tokens(windowTokens)}`)
   const cache = isWorking ? undefined : cachePart(usage.cache)
   if (cache) parts.push(cache)
