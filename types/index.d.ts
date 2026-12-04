@@ -8,7 +8,10 @@ export type Limit = {
 /** What one draw of the hint needs; each part left out when unknown. */
 export type Usage = {
   model?: string
+  /** The model's full context window (`context.window`), shown beside the model name. */
+  modelWindowTokens?: number
   usedTokens?: number
+  /** The compaction window (`/context`'s auto-compact window), else the model's. */
   windowTokens?: number
   limits?: Limit[]
   /** Claude Code's prompt-cache state; undefined before the first request or when nothing is reported. */

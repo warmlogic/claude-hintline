@@ -98,6 +98,16 @@ describe('usageLine', () => {
   test('drops the countdown once the window has reset', async () => {
     expect(usageLine({ limits: [{ kind: 'five_hour', percent: 30, resetsInMs: -5 }] })).toBe('5h: 30%')
   })
+  test('tags the model with its full window', async () => {
+    expect(usageLine({ model: 'claude-opus-5-5', modelWindowTokens: 1_000_000 })).toBe('Opus 5.5 (1M)')
+    expect(
+      usageLine({ model: 'claude-sonnet-5-5', modelWindowTokens: 200_000, usedTokens: 50_000, windowTokens: 200_000 }),
+    ).toBe('Sonnet 5.5 (200k) · 50k/200k')
+  })
+  test('adds no tag without a window or a model', async () => {
+    expect(usageLine({ model: 'claude-opus-5-5' })).toBe('Opus 5.5')
+    expect(usageLine({ modelWindowTokens: 1_000_000 })).toBe('')
+  })
   test('drops what is unknown', async () => {
     expect(usageLine({ model: 'Sonnet' })).toBe('Sonnet')
     expect(usageLine({})).toBe('')
@@ -180,15 +190,20 @@ describe('newMissCause', () => {
 })
 
 describe('hand-off alert', () => {
-  const window = 1_000_000
-  test('leads the line from 400k tokens of context', async () => {
-    expect(usageLine({ usedTokens: 399_999, windowTokens: window })).toBe('400k/1M')
-    expect(usageLine({ usedTokens: 400_000, windowTokens: window })).toBe('⚠ hand off · 400k/1M')
+  const window = 400_000
+  test('leads the line from 75% of the compaction window', async () => {
+    expect(usageLine({ usedTokens: 299_999, windowTokens: window })).toBe('300k/400k')
+    expect(usageLine({ usedTokens: 300_000, windowTokens: window })).toBe('⚠ hand off · 300k/400k')
+  })
+  test('follows the window it is given', async () => {
+    expect(usageLine({ usedTokens: 300_000, windowTokens: 1_000_000 })).toBe('300k/1M')
+    expect(usageLine({ usedTokens: 750_000, windowTokens: 1_000_000 })).toBe('⚠ hand off · 750k/1M')
   })
   test('ignores rate limits, which a fresh session would not reset', async () => {
     expect(usageLine({ limits: [{ kind: 'five_hour', percent: 95 }] })).toBe('5h: 95%')
   })
-  test('needs a reading to fire', async () => {
+  test('needs a reading and a window to fire', async () => {
     expect(usageLine({ windowTokens: window })).toBe('')
+    expect(usageLine({ usedTokens: 900_000 })).toBe('')
   })
 })

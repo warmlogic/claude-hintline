@@ -13,8 +13,9 @@ const SECONDARY_SHOW_PERCENT = 50
 // Causes Claude Code reports for a miss that the client didn't make: an
 // expiry, or a guess. Any other code is a change the client made.
 const NON_CHANGE_CAUSES = new Set(['ttl_expired_5m', 'ttl_expired_1h', 'likely_server_side', 'unknown'])
-// Past this much context, a fresh session is cheaper than carrying this one on.
-const HANDOFF_CONTEXT_TOKENS = 400_000
+// Past this share of the compaction window, a fresh session is cheaper than
+// carrying this one on, and the next auto-compact is near.
+const HANDOFF_WINDOW_SHARE = 0.75
 
 const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
@@ -124,18 +125,21 @@ function cachePart(cache: Usage['cache']): string | undefined {
 }
 
 /**
- * `⚠ hand off · Opus 5.5 · 417k/1M · cache 51m · 5h: 63% ↺1h44m`, each part
+ * `⚠ hand off · Opus 5.5 (1M) · 317k/400k · cache 51m · 5h: 63% ↺1h44m`, each part
  * dropped when unknown; the cache part also while a turn runs, since each
  * request renews the cache.
  */
 export function usageLine(usage: Usage, isWorking = false): string {
   const limits = usage.limits ?? []
   const parts: string[] = []
-  if ((usage.usedTokens ?? 0) >= HANDOFF_CONTEXT_TOKENS) parts.push('⚠ hand off')
-  if (usage.model) parts.push(prettyModel(usage.model))
-  if (usage.usedTokens !== undefined && usage.windowTokens !== undefined) {
-    parts.push(`${tokens(usage.usedTokens)}/${tokens(usage.windowTokens)}`)
+  const { usedTokens, windowTokens } = usage
+  const hasContext = usedTokens !== undefined && windowTokens !== undefined
+  if (hasContext && usedTokens >= windowTokens * HANDOFF_WINDOW_SHARE) parts.push('⚠ hand off')
+  if (usage.model) {
+    const { modelWindowTokens } = usage
+    parts.push(modelWindowTokens === undefined ? prettyModel(usage.model) : `${prettyModel(usage.model)} (${tokens(modelWindowTokens)})`)
   }
+  if (hasContext) parts.push(`${tokens(usedTokens)}/${tokens(windowTokens)}`)
   const cache = isWorking ? undefined : cachePart(usage.cache)
   if (cache) parts.push(cache)
   for (const limit of visibleLimits(limits)) {
