@@ -80,14 +80,11 @@ export const register: Register = on => {
     return result
   })
 
-  // A new turn renews the cache and ends the last idle period's miss.
+  // A new turn ends the last idle period's miss. No refresh: the part is hidden
+  // while a turn runs, and turn.complete redraws it.
   on('turn.start', async ($, e, next) => {
-    const result = await next(e)
-    if (e.agentId === undefined) {
-      missCause = undefined
-      await refresh($, missCause)
-    }
-    return result
+    if (e.agentId === undefined) missCause = undefined
+    return next(e)
   })
 
   // A turn moves the context and rate-limit figures.

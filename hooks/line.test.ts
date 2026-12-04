@@ -125,15 +125,27 @@ describe('cache', () => {
     expect(usageLine({ cache: { isWarm: true, leftMs: 51 * 60_000 } })).toBe('cache compacted')
     expect(usageLine({ cache: { isWarm: false } })).toBe('cache compacted')
   })
-  test('names a miss, short, outranking compacted and the countdown', async () => {
+  test('names a miss, short, in place of the countdown while warm', async () => {
     expect(usageLine({ cache: { ...warm(51 * 60_000), missCause: 'model_changed' } })).toBe('cache miss: model')
-    expect(usageLine({ cache: { isWarm: true, leftMs: 5, missCause: 'system_prompt_changed' } })).toBe(
-      'cache miss: system prompt',
+    expect(usageLine({ cache: { ...warm(60_000), missCause: 'system_prompt_changed' } })).toBe('cache miss: system prompt')
+    expect(usageLine({ cache: { ...warm(51 * 60_000), missCause: 'messages_rewritten' } })).toBe(
+      'cache miss: messages rewritten',
     )
-    expect(usageLine({ cache: { isWarm: false, missCause: 'messages_rewritten' } })).toBe('cache miss: messages rewritten')
-    expect(usageLine({ cache: { isWarm: false, missCause: 'tools_changed' }, limits: plan })).toBe(
+    expect(usageLine({ cache: { ...warm(51 * 60_000), missCause: 'tools_changed' }, limits: plan })).toBe(
       'cache miss: tools · 5h: 10%',
     )
+  })
+  test('lets the cold warning win over a miss', async () => {
+    expect(usageLine({ cache: { ...warm(59_999), missCause: 'model_changed' } })).toBe('cache cold ~412k')
+    expect(usageLine({ cache: { isWarm: false, recacheTokens: 412_000, missCause: 'model_changed' } })).toBe(
+      'cache cold ~412k',
+    )
+    expect(usageLine({ cache: { isWarm: true, recacheTokens: 412_000, missCause: 'model_changed' } })).toBe(
+      'cache cold ~412k',
+    )
+  })
+  test('lets compacted win over a miss', async () => {
+    expect(usageLine({ cache: { isWarm: true, leftMs: 51 * 60_000, missCause: 'model_changed' } })).toBe('cache compacted')
   })
   test('is absent without a cache and hidden while a turn runs', async () => {
     expect(usageLine({ limits: plan })).toBe('5h: 10%')

@@ -107,18 +107,20 @@ function missLabel(cause: string): string {
 }
 
 /**
- * The prompt cache, first match wins: `cache miss: model` (the last request
- * missed because of that change), `cache compacted` (a rebuild is expected),
- * `cache 51m` (warm, minutes left), else `cache cold ~412k` (expired; the
- * tokens the next message re-writes). Under a minute left reads cold: the safe
- * side for a cost warning. Undefined when Claude Code reports no cache.
+ * The prompt cache, first match wins: `cache compacted` (a rebuild is
+ * expected), `cache cold ~412k` (expired, or under a minute left, the safe
+ * side for a cost warning: the tokens the next message re-writes), else while
+ * warm `cache miss: model` (the last request missed because of that change) or
+ * `cache 51m` (minutes left). A miss only replaces the countdown, so a cost
+ * warning is never hidden behind it. Undefined when Claude Code reports no cache.
  */
 function cachePart(cache: Usage['cache']): string | undefined {
   if (cache === undefined) return undefined
-  if (cache.missCause !== undefined) return `cache miss: ${missLabel(cache.missCause)}`
   if (cache.recacheTokens === undefined) return 'cache compacted'
-  if (cache.isWarm && cache.leftMs !== undefined && cache.leftMs >= MS_PER_MINUTE) return `cache ${countdown(cache.leftMs)}`
-  return `cache cold ~${tokens(cache.recacheTokens)}`
+  if (!cache.isWarm || cache.leftMs === undefined || cache.leftMs < MS_PER_MINUTE) {
+    return `cache cold ~${tokens(cache.recacheTokens)}`
+  }
+  return cache.missCause !== undefined ? `cache miss: ${missLabel(cache.missCause)}` : `cache ${countdown(cache.leftMs)}`
 }
 
 /**
