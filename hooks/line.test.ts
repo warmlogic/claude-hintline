@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { countdown, prettyModel, tokens, usageLine, visibleLimits, windowLabel } from './line'
+import { countdown, newMissCause, prettyModel, tokens, usageLine, visibleLimits, windowLabel } from './line'
 
 describe('prettyModel', () => {
   test('names a model ID the way people say it', async () => {
@@ -87,7 +87,7 @@ describe('usageLine', () => {
         model: 'claude-opus-5-5[1m]',
         usedTokens: 317_000,
         windowTokens: 1_000_000,
-        idleMs: 9 * 60_000,
+        cache: { isWarm: true, leftMs: 51 * 60_000, recacheTokens: 317_000 },
         limits: [
           { kind: 'five_hour', percent: 63.2, resetsInMs: (1 * 60 + 44) * 60_000 },
           { kind: 'seven_day', percent: 81, resetsInMs: (2 * 24 + 6) * 3_600_000 },
@@ -106,22 +106,76 @@ describe('usageLine', () => {
 
 describe('cache', () => {
   const plan = [{ kind: 'five_hour', percent: 10 }]
-  test('counts down an hour on a plan, five minutes otherwise', async () => {
-    expect(usageLine({ idleMs: 9 * 60_000, limits: plan })).toBe('cache 51m · 5h: 10%')
-    expect(usageLine({ idleMs: 9 * 60_000, limits: [{ kind: 'seven_day', percent: 10 }] })).toBe('cache 51m · 7d: 10%')
-    expect(usageLine({ idleMs: 2 * 60_000 })).toBe('cache 3m')
-    expect(usageLine({ idleMs: 2 * 60_000, limits: [{ kind: 'spend_limit', percent: 10 }] })).toBe(
-      'cache 3m · spend_limit: 10%',
+  const warm = (leftMs: number) => ({ isWarm: true, leftMs, recacheTokens: 412_000 })
+  test('counts down while warm', async () => {
+    expect(usageLine({ cache: warm(51 * 60_000), limits: plan })).toBe('cache 51m · 5h: 10%')
+    expect(usageLine({ cache: warm(3 * 60_000) })).toBe('cache 3m')
+  })
+  test('is cold from its last minute, with the tokens the next message re-writes', async () => {
+    expect(usageLine({ cache: warm(60_000) })).toBe('cache 1m')
+    expect(usageLine({ cache: warm(59_999) })).toBe('cache cold ~412k')
+    expect(usageLine({ cache: warm(0) })).toBe('cache cold ~412k')
+  })
+  test('is cold when expired or when nothing is left to count', async () => {
+    expect(usageLine({ cache: { isWarm: false, leftMs: 30 * 60_000, recacheTokens: 412_000 } })).toBe('cache cold ~412k')
+    expect(usageLine({ cache: { isWarm: false, recacheTokens: 0 } })).toBe('cache cold ~0k')
+    expect(usageLine({ cache: { isWarm: true, recacheTokens: 412_000 } })).toBe('cache cold ~412k')
+  })
+  test('reads compacted, never cold, while a rebuild is expected', async () => {
+    expect(usageLine({ cache: { isWarm: true, leftMs: 51 * 60_000 } })).toBe('cache compacted')
+    expect(usageLine({ cache: { isWarm: false } })).toBe('cache compacted')
+  })
+  test('names a miss, short, in place of the countdown while warm', async () => {
+    expect(usageLine({ cache: { ...warm(51 * 60_000), missCause: 'model_changed' } })).toBe('cache miss: model')
+    expect(usageLine({ cache: { ...warm(60_000), missCause: 'system_prompt_changed' } })).toBe('cache miss: system prompt')
+    expect(usageLine({ cache: { ...warm(51 * 60_000), missCause: 'messages_rewritten' } })).toBe(
+      'cache miss: messages rewritten',
+    )
+    expect(usageLine({ cache: { ...warm(51 * 60_000), missCause: 'tools_changed' }, limits: plan })).toBe(
+      'cache miss: tools · 5h: 10%',
     )
   })
-  test('is cold from its last minute', async () => {
-    expect(usageLine({ idleMs: 3_600_000 - 60_000, limits: plan })).toBe('cache 1m · 5h: 10%')
-    expect(usageLine({ idleMs: 3_600_000 - 59_999, limits: plan })).toBe('cache cold · 5h: 10%')
-    expect(usageLine({ idleMs: 300_000 })).toBe('cache cold')
+  test('lets the cold warning win over a miss', async () => {
+    expect(usageLine({ cache: { ...warm(59_999), missCause: 'model_changed' } })).toBe('cache cold ~412k')
+    expect(usageLine({ cache: { isWarm: false, recacheTokens: 412_000, missCause: 'model_changed' } })).toBe(
+      'cache cold ~412k',
+    )
+    expect(usageLine({ cache: { isWarm: true, recacheTokens: 412_000, missCause: 'model_changed' } })).toBe(
+      'cache cold ~412k',
+    )
   })
-  test('is hidden before the first response and while a turn runs', async () => {
+  test('lets compacted win over a miss', async () => {
+    expect(usageLine({ cache: { isWarm: true, leftMs: 51 * 60_000, missCause: 'model_changed' } })).toBe('cache compacted')
+  })
+  test('is absent without a cache and hidden while a turn runs', async () => {
     expect(usageLine({ limits: plan })).toBe('5h: 10%')
-    expect(usageLine({ idleMs: 60_000, limits: plan }, true)).toBe('5h: 10%')
+    expect(usageLine({ cache: warm(51 * 60_000), limits: plan }, true)).toBe('5h: 10%')
+    expect(usageLine({ cache: { isWarm: false }, limits: plan }, true)).toBe('5h: 10%')
+    expect(usageLine({ cache: { isWarm: false, missCause: 'model_changed' }, limits: plan }, true)).toBe('5h: 10%')
+  })
+})
+
+describe('newMissCause', () => {
+  test('is none when the causes are equal by value', async () => {
+    expect(newMissCause(['model_changed'], ['model_changed'])).toBeUndefined()
+    expect(newMissCause(['tools_changed', 'ttl_expired_1h'], ['tools_changed', 'ttl_expired_1h'])).toBeUndefined()
+    expect(newMissCause(undefined, undefined)).toBeUndefined()
+  })
+  test('is none when the causes changed to expiry or a guess only', async () => {
+    expect(newMissCause(['model_changed'], ['ttl_expired_5m'])).toBeUndefined()
+    expect(newMissCause(undefined, ['ttl_expired_1h'])).toBeUndefined()
+    expect(newMissCause(undefined, ['likely_server_side', 'unknown'])).toBeUndefined()
+  })
+  test('is none when the causes cleared', async () => {
+    expect(newMissCause(['model_changed'], undefined)).toBeUndefined()
+    expect(newMissCause(['model_changed'], [])).toBeUndefined()
+  })
+  test('names a change from a seeded absence', async () => {
+    expect(newMissCause(undefined, ['model_changed'])).toBe('model_changed')
+  })
+  test('with several causes, takes the first client change', async () => {
+    expect(newMissCause(undefined, ['ttl_expired_1h', 'tools_changed', 'model_changed'])).toBe('tools_changed')
+    expect(newMissCause(['model_changed'], ['unknown', 'effort_changed'])).toBe('effort_changed')
   })
 })
 
