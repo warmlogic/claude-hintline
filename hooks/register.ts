@@ -9,14 +9,23 @@ const COUNTDOWN_REFRESH_MS = 30_000
 
 const usage = atom({ plugin: 'hintline', key: 'usage' } as const, null)
 
-async function measure($: Engine, missCause: string | undefined): Promise<Usage> {
-  // `summary` estimates the breakdown locally and sends no requests; it carries
-  // the compaction window, which the plain call doesn't.
-  const [model, figures, now] = await Promise.all([
-    $.session.model(),
-    $.session.usage({ breakdown: 'summary' }),
-    $.clock.now(),
-  ])
+/**
+ * The compaction window (`/context`'s auto-compact window), or undefined when
+ * unreadable. Only a breakdown carries it; `summary` estimates locally and sends
+ * no requests, but walks the whole conversation, so it's read once per turn,
+ * not on every clock tick.
+ */
+async function readCompactWindow($: Engine): Promise<number | undefined> {
+  try {
+    return (await $.session.usage({ breakdown: 'summary' })).context.breakdown?.rawMaxTokens
+  } catch (error) {
+    $.ui.log(`hintline: could not read the compaction window (${error instanceof Error ? error.message : String(error)})`)
+    return undefined
+  }
+}
+
+async function measure($: Engine, missCause: string | undefined, compactWindow: number | undefined): Promise<Usage> {
+  const [model, figures, now] = await Promise.all([$.session.model(), $.session.usage(), $.clock.now()])
   const cache = figures.promptCache
   return {
     model,
@@ -27,7 +36,7 @@ async function measure($: Engine, missCause: string | undefined): Promise<Usage>
       missCause,
     },
     usedTokens: figures.context.tokens,
-    windowTokens: figures.context.breakdown?.rawMaxTokens ?? figures.context.window,
+    windowTokens: compactWindow ?? figures.context.window,
     limits: figures.rateLimits.map(limit => ({
       kind: limit.kind,
       percent: limit.percentUsed,
@@ -37,9 +46,9 @@ async function measure($: Engine, missCause: string | undefined): Promise<Usage>
 }
 
 /** Re-measures and stores the figures, which redraws the hint; a failure is logged, never raised. */
-async function refresh($: Engine, missCause: string | undefined): Promise<void> {
+async function refresh($: Engine, missCause: string | undefined, compactWindow: number | undefined): Promise<void> {
   try {
-    const next = await measure($, missCause)
+    const next = await measure($, missCause, compactWindow)
     const current = await read($, usage)
     // A write redraws the hint, so skip it when the visible text would not change
     if (current !== null && usageLine(current) === usageLine(next)) return
@@ -54,6 +63,8 @@ export const register: Register = on => {
   // miss is told from. Kept out of the atom, whose write is skipped when the text is unchanged.
   let missCause: string | undefined
   let missBaseline: readonly string[] | undefined
+  // Changes only with the model or settings, which a turn picks up.
+  let compactWindow: number | undefined
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
@@ -63,8 +74,9 @@ export const register: Register = on => {
     } catch (error) {
       $.ui.log(`hintline: could not read the cache baseline (${error instanceof Error ? error.message : String(error)})`)
     }
-    await refresh($, missCause)
-    $.clock.every(COUNTDOWN_REFRESH_MS, () => void refresh($, missCause))
+    compactWindow = await readCompactWindow($)
+    await refresh($, missCause, compactWindow)
+    $.clock.every(COUNTDOWN_REFRESH_MS, () => void refresh($, missCause, compactWindow))
     return result
   })
 
@@ -93,10 +105,11 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A turn moves the context and rate-limit figures.
+  // A turn moves the context and rate-limit figures, and picks up a model or settings change.
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    await refresh($, missCause)
+    compactWindow = await readCompactWindow($)
+    await refresh($, missCause, compactWindow)
     return result
   })
 
