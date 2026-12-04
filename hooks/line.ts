@@ -10,11 +10,9 @@ const MS_PER_DAY = 24 * MS_PER_HOUR
 // Windows other than the shortest show only from this much used: a weekly
 // limit at 10% is noise most of the week.
 const SECONDARY_SHOW_PERCENT = 50
-// The prompt cache outlives the last request by an hour on a subscription
-// (one reports a five-hour or weekly window) and five minutes otherwise.
-const SUBSCRIPTION_CACHE_TTL_MS = MS_PER_HOUR
-const DEFAULT_CACHE_TTL_MS = 5 * MS_PER_MINUTE
-const SUBSCRIPTION_WINDOWS = new Set(['five_hour', 'seven_day'])
+// Causes Claude Code reports for a miss that the client didn't make: an
+// expiry, or a guess. Any other code is a change the client made.
+const NON_CHANGE_CAUSES = new Set(['ttl_expired_5m', 'ttl_expired_1h', 'likely_server_side', 'unknown'])
 // Past this much context, a fresh session is cheaper than carrying this one on.
 const HANDOFF_CONTEXT_TOKENS = 400_000
 
@@ -91,19 +89,44 @@ export function visibleLimits(limits: readonly Limit[]): Limit[] {
     .map(({ limit }) => limit)
 }
 
-/** `cache 51m` while the prompt cache is likely warm, `cache cold` after; undefined when unknown. */
-function cachePart(idleMs: number | undefined, limits: readonly Limit[]): string | undefined {
-  if (idleMs === undefined) return undefined
-  const isSubscription = limits.some(limit => SUBSCRIPTION_WINDOWS.has(limit.kind))
-  const remaining = (isSubscription ? SUBSCRIPTION_CACHE_TTL_MS : DEFAULT_CACHE_TTL_MS) - idleMs
-  // Under a minute left reads cold: the safe side for a cost warning
-  return remaining >= MS_PER_MINUTE ? `cache ${countdown(remaining)}` : 'cache cold'
+/**
+ * The first client-change cause in `current` when `current` differs from
+ * `previous` (compared by value), else undefined: a changed list that holds
+ * only expiries or guesses is no miss worth naming. A repeat of the same list
+ * goes unseen.
+ */
+export function newMissCause(previous: readonly string[] | undefined, current: readonly string[] | undefined): string | undefined {
+  if (current === undefined) return undefined
+  if (previous !== undefined && previous.length === current.length && previous.every((cause, i) => cause === current[i])) {
+    return undefined
+  }
+  return current.find(cause => !NON_CHANGE_CAUSES.has(cause))
+}
+
+/** A miss cause as people say it, short for the right-truncated hint: `model_changed` → `model`, `messages_rewritten` → `messages rewritten`. */
+function missLabel(cause: string): string {
+  return cause.replace(/_changed$/, '').replaceAll('_', ' ')
+}
+
+/**
+ * The prompt cache, first match wins: `cache miss: model` (the last request
+ * missed because of that change), `cache compacted` (a rebuild is expected),
+ * `cache 51m` (warm, minutes left), else `cache cold ~412k` (expired; the
+ * tokens the next message re-writes). Under a minute left reads cold: the safe
+ * side for a cost warning. Undefined when Claude Code reports no cache.
+ */
+function cachePart(cache: Usage['cache']): string | undefined {
+  if (cache === undefined) return undefined
+  if (cache.missCause !== undefined) return `cache miss: ${missLabel(cache.missCause)}`
+  if (cache.recacheTokens === undefined) return 'cache compacted'
+  if (cache.isWarm && cache.leftMs !== undefined && cache.leftMs >= MS_PER_MINUTE) return `cache ${countdown(cache.leftMs)}`
+  return `cache cold ~${tokens(cache.recacheTokens)}`
 }
 
 /**
  * `⚠ hand off · Opus 5.5 · 417k/1M · cache 51m · 5h: 63% ↺1h44m`, each part
  * dropped when unknown; the cache part also while a turn runs, since each
- * request keeps the cache warm.
+ * request renews the cache.
  */
 export function usageLine(usage: Usage, isWorking = false): string {
   const limits = usage.limits ?? []
@@ -113,7 +136,7 @@ export function usageLine(usage: Usage, isWorking = false): string {
   if (usage.usedTokens !== undefined && usage.windowTokens !== undefined) {
     parts.push(`${tokens(usage.usedTokens)}/${tokens(usage.windowTokens)}`)
   }
-  const cache = isWorking ? undefined : cachePart(usage.idleMs, limits)
+  const cache = isWorking ? undefined : cachePart(usage.cache)
   if (cache) parts.push(cache)
   for (const limit of visibleLimits(limits)) {
     const remaining = limit.resetsInMs
