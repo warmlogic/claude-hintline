@@ -90,14 +90,6 @@ export const register: Register = on => {
     return result
   })
 
-  // `/compact` and an automatic compaction are no turn, so redraw once one lands
-  // rather than leave the old countdown up until the clock fires.
-  on('session.compact', async ($, e, next) => {
-    const result = await next(e)
-    if (e.agentId === undefined && !('skip' in result)) await refresh($, missCause)
-    return result
-  })
-
   // A turn moves the context and rate-limit figures.
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
