@@ -180,15 +180,20 @@ describe('newMissCause', () => {
 })
 
 describe('hand-off alert', () => {
-  const window = 1_000_000
-  test('leads the line from 400k tokens of context', async () => {
-    expect(usageLine({ usedTokens: 399_999, windowTokens: window })).toBe('400k/1M')
-    expect(usageLine({ usedTokens: 400_000, windowTokens: window })).toBe('⚠ hand off · 400k/1M')
+  const window = 400_000
+  test('leads the line from 75% of the compaction window', async () => {
+    expect(usageLine({ usedTokens: 299_999, windowTokens: window })).toBe('300k/400k')
+    expect(usageLine({ usedTokens: 300_000, windowTokens: window })).toBe('⚠ hand off · 300k/400k')
+  })
+  test('follows the window it is given', async () => {
+    expect(usageLine({ usedTokens: 300_000, windowTokens: 1_000_000 })).toBe('300k/1M')
+    expect(usageLine({ usedTokens: 750_000, windowTokens: 1_000_000 })).toBe('⚠ hand off · 750k/1M')
   })
   test('ignores rate limits, which a fresh session would not reset', async () => {
     expect(usageLine({ limits: [{ kind: 'five_hour', percent: 95 }] })).toBe('5h: 95%')
   })
-  test('needs a reading to fire', async () => {
+  test('needs a reading and a window to fire', async () => {
     expect(usageLine({ windowTokens: window })).toBe('')
+    expect(usageLine({ usedTokens: 900_000 })).toBe('')
   })
 })

@@ -9,6 +9,7 @@ export type Limit = {
 export type Usage = {
   model?: string
   usedTokens?: number
+  /** The compaction window (`/context`'s auto-compact window), else the model's. */
   windowTokens?: number
   limits?: Limit[]
   /** Claude Code's prompt-cache state; undefined before the first request or when nothing is reported. */

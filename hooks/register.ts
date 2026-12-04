@@ -10,7 +10,13 @@ const COUNTDOWN_REFRESH_MS = 30_000
 const usage = atom({ plugin: 'hintline', key: 'usage' } as const, null)
 
 async function measure($: Engine, missCause: string | undefined): Promise<Usage> {
-  const [model, figures, now] = await Promise.all([$.session.model(), $.session.usage(), $.clock.now()])
+  // `summary` estimates the breakdown locally and sends no requests; it carries
+  // the compaction window, which the plain call doesn't.
+  const [model, figures, now] = await Promise.all([
+    $.session.model(),
+    $.session.usage({ breakdown: 'summary' }),
+    $.clock.now(),
+  ])
   const cache = figures.promptCache
   return {
     model,
@@ -21,7 +27,7 @@ async function measure($: Engine, missCause: string | undefined): Promise<Usage>
       missCause,
     },
     usedTokens: figures.context.tokens,
-    windowTokens: figures.context.window,
+    windowTokens: figures.context.breakdown?.rawMaxTokens ?? figures.context.window,
     limits: figures.rateLimits.map(limit => ({
       kind: limit.kind,
       percent: limit.percentUsed,
