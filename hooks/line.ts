@@ -7,9 +7,6 @@ export type { Limit, Usage }
 const MS_PER_MINUTE = 60_000
 const MS_PER_HOUR = 3_600_000
 const MS_PER_DAY = 24 * MS_PER_HOUR
-// Windows other than the shortest show only from this much used: a weekly
-// limit at 10% is noise most of the week.
-const SECONDARY_SHOW_PERCENT = 50
 // Causes Claude Code reports for a miss that the client didn't make: an
 // expiry, or a guess. Any other code is a change the client made.
 const NON_CHANGE_CAUSES = new Set(['ttl_expired_5m', 'ttl_expired_1h', 'likely_server_side', 'unknown'])
@@ -71,22 +68,17 @@ export function windowLabel(kind: string): string {
   return window ? `${window.count}${window.unit[0]}` : kind
 }
 
-/**
- * The windows worth showing: the shortest known window always, every other
- * window only from SECONDARY_SHOW_PERCENT used. With no known window, the
- * first reported one stands in as the shortest.
- */
-export function visibleLimits(limits: readonly Limit[]): Limit[] {
-  const ranked = limits
-    .map((limit, i) => {
-      const window = parseWindow(limit.kind)
-      const hours = window ? window.count * (UNIT_HOURS[window.unit] ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY
-      return { limit, hours, i }
-    })
-    .sort((a, b) => a.hours - b.hours || a.i - b.i)
-  const primary = ranked[0]?.limit
-  return ranked
-    .filter(({ limit }) => limit === primary || limit.percent >= SECONDARY_SHOW_PERCENT)
+/** A window's length in hours; endless for a kind with no known length (`spend_limit`). */
+function windowHours(kind: string): number {
+  const window = parseWindow(kind)
+  return window ? window.count * (UNIT_HOURS[window.unit] ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY
+}
+
+/** Every limit, the longest window first, as the line runs from slowest to change to fastest. */
+export function orderLimits(limits: readonly Limit[]): Limit[] {
+  return limits
+    .map(limit => ({ limit, hours: windowHours(limit.kind) }))
+    .sort((a, b) => (a.hours === b.hours ? 0 : b.hours - a.hours))
     .map(({ limit }) => limit)
 }
 
@@ -125,9 +117,9 @@ function cachePart(cache: Usage['cache']): string | undefined {
 }
 
 /**
- * `⚠ hand off · Opus 5.5 (1M) · 317k/400k · cache 51m · 5h: 63% ↺1h44m`, each part
- * dropped when unknown; the cache part also while a turn runs, since each
- * request renews the cache.
+ * `⚠ hand off · Opus 5.5 (1M) · 7d: 58% used ↺3d04h · 5h: 63% used ↺1h44m · 317k/400k · cache 51m`,
+ * slowest to change first after the alert. Each part is dropped when unknown; the
+ * cache part also while a turn runs, since each request renews the cache.
  */
 export function usageLine(usage: Usage, isWorking = false): string {
   const limits = usage.limits ?? []
@@ -139,13 +131,13 @@ export function usageLine(usage: Usage, isWorking = false): string {
     const { modelWindowTokens } = usage
     parts.push(modelWindowTokens === undefined ? prettyModel(usage.model) : `${prettyModel(usage.model)} (${tokens(modelWindowTokens)})`)
   }
+  for (const limit of orderLimits(limits)) {
+    const remaining = limit.resetsInMs
+    const reset = remaining !== undefined && remaining > 0 ? ` ↺${countdown(remaining)}` : ''
+    parts.push(`${windowLabel(limit.kind)}: ${Math.round(limit.percent)}% used${reset}`)
+  }
   if (hasContext) parts.push(`${tokens(usedTokens)}/${tokens(windowTokens)}`)
   const cache = isWorking ? undefined : cachePart(usage.cache)
   if (cache) parts.push(cache)
-  for (const limit of visibleLimits(limits)) {
-    const remaining = limit.resetsInMs
-    const reset = remaining !== undefined && remaining > 0 ? ` ↺${countdown(remaining)}` : ''
-    parts.push(`${windowLabel(limit.kind)}: ${Math.round(limit.percent)}%${reset}`)
-  }
   return parts.join(' · ')
 }

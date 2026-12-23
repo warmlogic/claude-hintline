@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { countdown, newMissCause, prettyModel, tokens, usageLine, visibleLimits, windowLabel } from './line'
+import { countdown, newMissCause, orderLimits, prettyModel, tokens, usageLine, windowLabel } from './line'
 
 describe('prettyModel', () => {
   test('names a model ID the way people say it', async () => {
@@ -54,29 +54,16 @@ describe('windowLabel', () => {
   })
 })
 
-describe('visibleLimits', () => {
+describe('orderLimits', () => {
   const fiveHour = { kind: 'five_hour', percent: 10 }
-  test('always shows the shortest window, others only from 50%', async () => {
-    expect(visibleLimits([{ kind: 'seven_day', percent: 49 }, fiveHour])).toEqual([fiveHour])
-    expect(visibleLimits([{ kind: 'seven_day', percent: 50 }, fiveHour])).toEqual([
-      fiveHour,
-      { kind: 'seven_day', percent: 50 },
-    ])
+  const weekly = { kind: 'seven_day', percent: 12 }
+  const spend = { kind: 'spend_limit', percent: 5 }
+  test('puts the shortest window last, whatever order they are reported in', async () => {
+    expect(orderLimits([fiveHour, weekly])).toEqual([weekly, fiveHour])
+    expect(orderLimits([weekly, fiveHour])).toEqual([weekly, fiveHour])
   })
-  test('treats an unknown kind as a secondary window', async () => {
-    expect(visibleLimits([fiveHour, { kind: 'spend_limit', percent: 20 }])).toEqual([fiveHour])
-    expect(visibleLimits([fiveHour, { kind: 'spend_limit', percent: 90 }])).toEqual([
-      fiveHour,
-      { kind: 'spend_limit', percent: 90 },
-    ])
-  })
-  test('with no five-hour window, the weekly one always shows', async () => {
-    const weekly = { kind: 'seven_day', percent: 12 }
-    expect(visibleLimits([weekly])).toEqual([weekly])
-    expect(visibleLimits([{ kind: 'spend_limit', percent: 20 }, weekly])).toEqual([weekly])
-  })
-  test('with no known window, the first reported one stands in', async () => {
-    expect(visibleLimits([{ kind: 'spend_limit', percent: 5 }])).toEqual([{ kind: 'spend_limit', percent: 5 }])
+  test('puts a kind with no known length first', async () => {
+    expect(orderLimits([fiveHour, spend, weekly])).toEqual([spend, weekly, fiveHour])
   })
 })
 
@@ -93,10 +80,22 @@ describe('usageLine', () => {
           { kind: 'seven_day', percent: 81, resetsInMs: (2 * 24 + 6) * 3_600_000 },
         ],
       }),
-    ).toBe('Opus 5.5 · 317k/1M · cache 51m · 5h: 63% ↺1h44m · 7d: 81% ↺2d06h')
+    ).toBe('Opus 5.5 · 7d: 81% used ↺2d06h · 5h: 63% used ↺1h44m · 317k/1M · cache 51m')
   })
   test('drops the countdown once the window has reset', async () => {
-    expect(usageLine({ limits: [{ kind: 'five_hour', percent: 30, resetsInMs: -5 }] })).toBe('5h: 30%')
+    expect(usageLine({ limits: [{ kind: 'five_hour', percent: 30, resetsInMs: -5 }] })).toBe('5h: 30% used')
+  })
+  test('shows every limit however little is used', async () => {
+    expect(
+      usageLine({ limits: [{ kind: 'five_hour', percent: 0 }, { kind: 'seven_day', percent: 1, resetsInMs: 41 * 60_000 }] }),
+    ).toBe('7d: 1% used ↺41m · 5h: 0% used')
+  })
+  test('says used at the limit, and for a kind it does not know', async () => {
+    expect(usageLine({ limits: [{ kind: 'five_hour', percent: 100 }] })).toBe('5h: 100% used')
+    expect(usageLine({ limits: [{ kind: 'spend_limit', percent: 40 }] })).toBe('spend_limit: 40% used')
+  })
+  test('draws the rest when no limit is reported', async () => {
+    expect(usageLine({ model: 'claude-opus-5-5', limits: [] })).toBe('Opus 5.5')
   })
   test('tags the model with its full window', async () => {
     expect(usageLine({ model: 'claude-opus-5-5', modelWindowTokens: 1_000_000 })).toBe('Opus 5.5 (1M)')
@@ -118,7 +117,7 @@ describe('cache', () => {
   const plan = [{ kind: 'five_hour', percent: 10 }]
   const warm = (leftMs: number) => ({ isWarm: true, leftMs, recacheTokens: 412_000 })
   test('counts down while warm', async () => {
-    expect(usageLine({ cache: warm(51 * 60_000), limits: plan })).toBe('cache 51m · 5h: 10%')
+    expect(usageLine({ cache: warm(51 * 60_000), limits: plan })).toBe('5h: 10% used · cache 51m')
     expect(usageLine({ cache: warm(3 * 60_000) })).toBe('cache 3m')
   })
   test('is cold from its last minute, with the tokens the next message re-writes', async () => {
@@ -142,7 +141,7 @@ describe('cache', () => {
       'cache miss: messages rewritten',
     )
     expect(usageLine({ cache: { ...warm(51 * 60_000), missCause: 'tools_changed' }, limits: plan })).toBe(
-      'cache miss: tools · 5h: 10%',
+      '5h: 10% used · cache miss: tools',
     )
   })
   test('lets the cold warning win over a miss', async () => {
@@ -158,10 +157,10 @@ describe('cache', () => {
     expect(usageLine({ cache: { isWarm: true, leftMs: 51 * 60_000, missCause: 'model_changed' } })).toBe('cache compacted')
   })
   test('is absent without a cache and hidden while a turn runs', async () => {
-    expect(usageLine({ limits: plan })).toBe('5h: 10%')
-    expect(usageLine({ cache: warm(51 * 60_000), limits: plan }, true)).toBe('5h: 10%')
-    expect(usageLine({ cache: { isWarm: false }, limits: plan }, true)).toBe('5h: 10%')
-    expect(usageLine({ cache: { isWarm: false, missCause: 'model_changed' }, limits: plan }, true)).toBe('5h: 10%')
+    expect(usageLine({ limits: plan })).toBe('5h: 10% used')
+    expect(usageLine({ cache: warm(51 * 60_000), limits: plan }, true)).toBe('5h: 10% used')
+    expect(usageLine({ cache: { isWarm: false }, limits: plan }, true)).toBe('5h: 10% used')
+    expect(usageLine({ cache: { isWarm: false, missCause: 'model_changed' }, limits: plan }, true)).toBe('5h: 10% used')
   })
 })
 
@@ -200,7 +199,7 @@ describe('hand-off alert', () => {
     expect(usageLine({ usedTokens: 750_000, windowTokens: 1_000_000 })).toBe('⚠ hand off · 750k/1M')
   })
   test('ignores rate limits, which a fresh session would not reset', async () => {
-    expect(usageLine({ limits: [{ kind: 'five_hour', percent: 95 }] })).toBe('5h: 95%')
+    expect(usageLine({ limits: [{ kind: 'five_hour', percent: 95 }] })).toBe('5h: 95% used')
   })
   test('needs a reading and a window to fire', async () => {
     expect(usageLine({ windowTokens: window })).toBe('')
