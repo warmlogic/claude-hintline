@@ -80,7 +80,7 @@ describe('usageLine', () => {
           { kind: 'seven_day', percent: 81, resetsInMs: (2 * 24 + 6) * 3_600_000 },
         ],
       }),
-    ).toBe('Opus 5.5 · 317k/1M · cache 51m · 7d: 81% used ↺2d06h · 5h: 63% used ↺1h44m')
+    ).toBe('Opus 5.5 · 7d: 81% used ↺2d06h · 5h: 63% used ↺1h44m · 317k/1M · cache 51m')
   })
   test('drops the countdown once the window has reset', async () => {
     expect(usageLine({ limits: [{ kind: 'five_hour', percent: 30, resetsInMs: -5 }] })).toBe('5h: 30% used')
@@ -117,7 +117,7 @@ describe('cache', () => {
   const plan = [{ kind: 'five_hour', percent: 10 }]
   const warm = (leftMs: number) => ({ isWarm: true, leftMs, recacheTokens: 412_000 })
   test('counts down while warm', async () => {
-    expect(usageLine({ cache: warm(51 * 60_000), limits: plan })).toBe('cache 51m · 5h: 10% used')
+    expect(usageLine({ cache: warm(51 * 60_000), limits: plan })).toBe('5h: 10% used · cache 51m')
     expect(usageLine({ cache: warm(3 * 60_000) })).toBe('cache 3m')
   })
   test('is cold from its last minute, with the tokens the next message re-writes', async () => {
@@ -141,7 +141,7 @@ describe('cache', () => {
       'cache miss: messages rewritten',
     )
     expect(usageLine({ cache: { ...warm(51 * 60_000), missCause: 'tools_changed' }, limits: plan })).toBe(
-      'cache miss: tools · 5h: 10% used',
+      '5h: 10% used · cache miss: tools',
     )
   })
   test('lets the cold warning win over a miss', async () => {

@@ -74,7 +74,7 @@ function windowHours(kind: string): number {
   return window ? window.count * (UNIT_HOURS[window.unit] ?? Number.POSITIVE_INFINITY) : Number.POSITIVE_INFINITY
 }
 
-/** Every limit, the longest window first, so the shortest always ends the line. */
+/** Every limit, the longest window first, as the line runs from slowest to change to fastest. */
 export function orderLimits(limits: readonly Limit[]): Limit[] {
   return limits
     .map(limit => ({ limit, hours: windowHours(limit.kind) }))
@@ -117,9 +117,9 @@ function cachePart(cache: Usage['cache']): string | undefined {
 }
 
 /**
- * `⚠ hand off · Opus 5.5 (1M) · 317k/400k · cache 51m · 7d: 58% used ↺3d04h · 5h: 63% used ↺1h44m`,
- * each part dropped when unknown; the cache part also while a turn runs, since
- * each request renews the cache.
+ * `⚠ hand off · Opus 5.5 (1M) · 7d: 58% used ↺3d04h · 5h: 63% used ↺1h44m · 317k/400k · cache 51m`,
+ * slowest to change first after the alert. Each part is dropped when unknown; the
+ * cache part also while a turn runs, since each request renews the cache.
  */
 export function usageLine(usage: Usage, isWorking = false): string {
   const limits = usage.limits ?? []
@@ -131,13 +131,13 @@ export function usageLine(usage: Usage, isWorking = false): string {
     const { modelWindowTokens } = usage
     parts.push(modelWindowTokens === undefined ? prettyModel(usage.model) : `${prettyModel(usage.model)} (${tokens(modelWindowTokens)})`)
   }
-  if (hasContext) parts.push(`${tokens(usedTokens)}/${tokens(windowTokens)}`)
-  const cache = isWorking ? undefined : cachePart(usage.cache)
-  if (cache) parts.push(cache)
   for (const limit of orderLimits(limits)) {
     const remaining = limit.resetsInMs
     const reset = remaining !== undefined && remaining > 0 ? ` ↺${countdown(remaining)}` : ''
     parts.push(`${windowLabel(limit.kind)}: ${Math.round(limit.percent)}% used${reset}`)
   }
+  if (hasContext) parts.push(`${tokens(usedTokens)}/${tokens(windowTokens)}`)
+  const cache = isWorking ? undefined : cachePart(usage.cache)
+  if (cache) parts.push(cache)
   return parts.join(' · ')
 }
