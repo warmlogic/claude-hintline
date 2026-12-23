@@ -207,8 +207,8 @@ describe('a line with less room', () => {
 
 describe('tailRoom', () => {
   test('leaves out the text ahead of the tail', async () => {
-    // Indent 2, longest mode label 24 and a space, hint 24, ` · ` 3, right edge 3
-    expect(tailRoom(150, '(shift+tab to cycle) · x')).toBe(150 - 2 - 25 - 24 - 3 - 3)
+    // Indent 2, `⏵⏵ accept edits on` 18 and a space, hint 24, ` · ` 3, right edge 3
+    expect(tailRoom(150, '(shift+tab to cycle) · x')).toBe(150 - 2 - 19 - 24 - 3 - 3)
   })
   test('is unlimited when the width is unknown', async () => {
     expect(tailRoom(undefined, 'hint')).toBe(Number.POSITIVE_INFINITY)

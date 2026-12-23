@@ -19,8 +19,9 @@ const KEEP_LIMIT_PERCENT = 50
 const MAX_CUTS = 5
 // The hint row's indent (2) and the cells left empty at its right edge (3).
 const ROW_MARGIN_COLUMNS = 5
-// `⏵⏵ bypass permissions on `, the longest mode label, with its space.
-const MODE_LABEL_COLUMNS = 25
+// `⏵⏵ accept edits on ` with its space. Bypass mode's label is longer, so there the
+// end of a tight line is cut; allowing for it would narrow lines that fit in every other mode.
+const MODE_LABEL_COLUMNS = 19
 const SEPARATOR_COLUMNS = ' · '.length
 
 const NUMBER_WORDS: Record<string, number> = {
@@ -166,7 +167,7 @@ export function usageLine(usage: Usage, isWorking = false, room = Number.POSITIV
 
 /**
  * The columns left for the tail after Claude Code's own text. `hint` lacks the
- * mode label ahead of it (`⏵⏵ auto mode on`), so the longest one is assumed.
+ * mode label ahead of it (`⏵⏵ auto mode on`), so MODE_LABEL_COLUMNS stands in for it.
  */
 export function tailRoom(columns: number | undefined, hint: string): number {
   return columns === undefined ? Number.POSITIVE_INFINITY : columns - ROW_MARGIN_COLUMNS - MODE_LABEL_COLUMNS - hint.length - SEPARATOR_COLUMNS
