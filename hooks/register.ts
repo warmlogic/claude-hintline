@@ -123,7 +123,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
     const current = await read($, usage)
     row = restingRow(row, e.props)
-    const room = tailRoom(e.viewport?.columns, row.hint, row.hasShortcuts)
+    const room = tailRoom(e.viewport?.columns, row, e.props)
     const text = current === null ? '' : usageLine(current, e.props.isWorking, room)
     if (!text) return next(e)
     const tail = [text, e.props.tail].filter(Boolean).join(' · ')

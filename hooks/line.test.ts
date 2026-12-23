@@ -218,56 +218,54 @@ describe('a line with less room', () => {
 })
 
 describe('tailRoom', () => {
-  // Indent 2, `⏵⏵ accept edits on` 18 and a space, hint 24, ` · ` 3, right edge 3
-  const room = { idle: 150 - 2 - 19 - 24 - 3 - 3, working: 150 - 2 - 19 - 24 - 3 - 3 - 19 }
+  type Draw = { hint: string; isDraft?: boolean; isWorking?: boolean }
+  // The room at the last of these draws, 150 columns wide
+  const roomAfter = (...draws: Draw[]) => {
+    let row: ReturnType<typeof restingRow> | undefined
+    let room = { idle: 0, working: 0 }
+    for (const draw of draws) {
+      const now = { isDraft: false, isWorking: false, ...draw }
+      row = restingRow(row, now)
+      room = tailRoom(150, row, now)
+    }
+    return room
+  }
+  // Indent 2, `⏵⏵ accept edits on` 18 and a space, ` · ` 3, right edge 3; `esc to interrupt · ` 19
+  const roomFor = (hint: string) => ({ idle: 150 - 2 - 19 - hint.length - 3 - 3, working: 150 - 2 - 19 - hint.length - 3 - 3 - 19 })
+  const cycle = '(shift+tab to cycle)'
   test('leaves out the text ahead of the tail, and mid-turn the interrupt hint too', async () => {
-    expect(tailRoom(150, '(shift+tab to cycle) · x')).toEqual(room)
+    expect(roomAfter({ hint: `${cycle} · x` })).toEqual(roomFor(`${cycle} · x`))
   })
-  test('is the same mid-turn, when the hint already holds the interrupt hint', async () => {
-    expect(tailRoom(150, '(shift+tab to cycle) · esc to interrupt · x')).toEqual(room)
+  test('is the same mid-turn, wherever the interrupt hint sits', async () => {
+    expect(roomAfter({ hint: `${cycle} · esc to interrupt · x`, isWorking: true })).toEqual(roomFor(`${cycle} · x`))
+    expect(roomAfter({ hint: `${cycle} · esc to interrupt`, isWorking: true })).toEqual(roomFor(cycle))
+    expect(roomAfter({ hint: 'esc to interrupt', isWorking: true })).toEqual(roomFor(''))
   })
-  test('is the same mid-turn wherever the interrupt hint sits', async () => {
-    expect(tailRoom(150, '(shift+tab to cycle) · esc to interrupt')).toEqual(tailRoom(150, '(shift+tab to cycle)'))
-    expect(tailRoom(150, 'esc to interrupt')).toEqual(tailRoom(150, ''))
-    // A rebound key
-    expect(tailRoom(150, 'ctrl+g to interrupt · x')).toEqual(tailRoom(150, 'x'))
+  test('is the same while typing, which hides items', async () => {
+    const before = { hint: `${cycle} · ← 1 agent` }
+    expect(roomAfter(before, { hint: cycle, isDraft: true })).toEqual(roomFor(before.hint))
+    expect(roomAfter(before, { hint: cycle, isDraft: true, isWorking: true })).toEqual(roomFor(before.hint))
   })
-  test('keeps idle room for a shortcuts hint, which the interrupt hint replaces mid-turn', async () => {
-    // `? for shortcuts · ` is 18
-    const base = 150 - 2 - 19 - '← 1 agent'.length - 3 - 3
-    const withShortcuts = { idle: base - 18, working: base - 19 }
-    expect(tailRoom(150, '? for shortcuts · ← 1 agent', true)).toEqual(withShortcuts)
-    expect(tailRoom(150, 'esc to interrupt · ← 1 agent', true)).toEqual(withShortcuts)
-    expect(tailRoom(150, 'esc to interrupt · ← 1 agent')).toEqual({ idle: base, working: base - 19 })
+  test('keeps idle room for a shortcuts hint, which a turn hides', async () => {
+    const idle = { hint: '? for shortcuts · x' }
+    const room = { ...roomFor('x'), idle: roomFor('x').idle - 18 }
+    expect(roomAfter(idle)).toEqual(room)
+    expect(roomAfter(idle, { hint: '', isDraft: true }, { hint: 'esc to interrupt · x', isWorking: true })).toEqual(room)
+  })
+  test('keeps none for a shortcuts hint that was not there, or that a mode switch removed', async () => {
+    const turn = { hint: 'esc to interrupt · x', isWorking: true }
+    expect(roomAfter({ hint: 'x' }, turn)).toEqual(roomFor('x'))
+    expect(roomAfter({ hint: '? for shortcuts · x' }, turn, { ...turn, hint: `${cycle} · esc to interrupt · x` })).toEqual(roomFor(`${cycle} · x`))
+  })
+  test('is never more than the row on screen leaves', async () => {
+    // A mode switch while typing makes the hint longer than the one from before it
+    expect(roomAfter({ hint: 'x' }, { hint: `${cycle} · x`, isDraft: true }).idle).toBe(roomFor(`${cycle} · x`).idle)
+    // A rebound interrupt key, 3 longer than `esc`
+    expect(roomAfter({ hint: 'ctrl+g to interrupt · x', isWorking: true })).toEqual({ ...roomFor('x'), working: roomFor('x').working - 3 })
   })
   test('is unlimited when the width is unknown', async () => {
-    expect(tailRoom(undefined, 'hint')).toEqual({ idle: Number.POSITIVE_INFINITY, working: Number.POSITIVE_INFINITY })
-  })
-})
-
-describe('restingRow', () => {
-  const idle = { isDraft: false, isWorking: false }
-  const working = { isDraft: false, isWorking: true }
-  const typing = { isDraft: true, isWorking: false }
-  test('follows the hint while the prompt is empty', async () => {
-    const row = restingRow(undefined, { ...idle, hint: 'a · ← 1 agent' })
-    expect(row).toEqual({ hint: 'a · ← 1 agent', hasShortcuts: false })
-    expect(restingRow(row, { ...idle, hint: 'a' })).toEqual({ hint: 'a', hasShortcuts: false })
-    expect(restingRow(row, { ...working, hint: 'a · esc to interrupt' })).toEqual({ hint: 'a · esc to interrupt', hasShortcuts: false })
-  })
-  test('holds the hint while typing, which hides items', async () => {
-    const row = restingRow(undefined, { ...idle, hint: 'a · ← 1 agent' })
-    expect(restingRow(row, { ...typing, hint: 'a' })).toEqual(row)
-    expect(restingRow(row, { ...typing, isWorking: true, hint: 'a' })).toEqual(row)
-    expect(restingRow(undefined, { ...typing, hint: 'a' })).toEqual({ hint: 'a', hasShortcuts: false })
-  })
-  test('remembers the shortcuts hint through a turn, only when it was on the row', async () => {
-    const row = restingRow(undefined, { ...idle, hint: '? for shortcuts · ← 1 agent' })
-    expect(row.hasShortcuts).toBe(true)
-    const typed = restingRow(row, { ...typing, hint: '' })
-    expect(restingRow(typed, { ...working, hint: 'esc to interrupt · ← 1 agent' }).hasShortcuts).toBe(true)
-    expect(restingRow(row, { ...idle, hint: '(shift+tab to cycle)' }).hasShortcuts).toBe(false)
-    expect(restingRow(undefined, { ...working, hint: 'esc to interrupt' }).hasShortcuts).toBe(false)
+    const now = { hint: 'x', isDraft: false, isWorking: false }
+    expect(tailRoom(undefined, restingRow(undefined, now), now)).toEqual({ idle: Number.POSITIVE_INFINITY, working: Number.POSITIVE_INFINITY })
   })
 })
 

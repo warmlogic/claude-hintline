@@ -26,6 +26,8 @@ const SEPARATOR = ' · '
 const INTERRUPT_HINT = 'esc to interrupt'
 // Shows only while idle, in manual mode without a status line command
 const SHORTCUTS_HINT = '? for shortcuts'
+// Shows in every mode but manual
+const MODE_CYCLE_HINT = '(shift+tab to cycle)'
 
 const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
@@ -178,34 +180,40 @@ export function usageLine(usage: Usage, isWorking = false, room: Room = UNLIMITE
   return drawLine(usage, isWorking, cuts)
 }
 
-/** The hint as last drawn with an empty prompt, and whether it held SHORTCUTS_HINT when last idle. */
+/** What one draw says of the hint row: `PromptHint`'s props of the same names. */
+type HintDraw = { hint: string; isDraft: boolean; isWorking: boolean }
+
+/** The hint as last drawn with an empty prompt, and whether SHORTCUTS_HINT shows on this row while idle. */
 export type RestingRow = { hint: string; hasShortcuts: boolean }
 
 /**
  * The row to measure for this draw. Typing hides some of the hint's items
  * (`← 1 agent`), so a draft keeps the row from before it, and a turn hides
- * SHORTCUTS_HINT, so it's remembered from the last idle draw: dropped parts
- * don't come back until the next send, only to go again.
+ * SHORTCUTS_HINT, so it's remembered through one, unless MODE_CYCLE_HINT shows
+ * the mode has changed: dropped parts don't come back only to go again.
  */
-export function restingRow(last: RestingRow | undefined, now: { hint: string; isDraft: boolean; isWorking: boolean }): RestingRow {
+export function restingRow(last: RestingRow | undefined, now: HintDraw): RestingRow {
   if (now.isDraft) return last ?? { hint: now.hint, hasShortcuts: false }
-  const hasShortcuts = now.isWorking ? (last?.hasShortcuts ?? false) : now.hint.split(SEPARATOR).includes(SHORTCUTS_HINT)
-  return { hint: now.hint, hasShortcuts }
+  const items = now.hint.split(SEPARATOR)
+  const isRemembered = now.isWorking && last?.hasShortcuts === true && !items.includes(MODE_CYCLE_HINT)
+  return { hint: now.hint, hasShortcuts: isRemembered || items.includes(SHORTCUTS_HINT) }
 }
 
 /**
  * The columns left for the tail after Claude Code's own text. `hint` lacks the
  * mode label ahead of it (`⏵⏵ auto mode on`), so MODE_LABEL_COLUMNS stands in
- * for it. Two hints come and go with a turn, so each
- * counts against its own state's room, whichever is on the row now: INTERRUPT_HINT
- * mid-turn and, on a row that has it, SHORTCUTS_HINT idle.
+ * for it. Two hints come and go with a turn, so each counts against its own
+ * state's room, whichever is on the row now: INTERRUPT_HINT mid-turn and, on a
+ * row that has it, SHORTCUTS_HINT idle. `row` is only a memory, so the state
+ * being drawn never gets more room than the row on screen leaves.
  */
-export function tailRoom(columns: number | undefined, hint: string, hasShortcuts = false): Room {
+export function tailRoom(columns: number | undefined, row: RestingRow, now: HintDraw): Room {
   if (columns === undefined) return UNLIMITED_ROOM
-  const steadyHint = hint.split(SEPARATOR).filter(item => !item.endsWith(' to interrupt') && item !== SHORTCUTS_HINT).join(SEPARATOR)
-  const base = columns - ROW_MARGIN_COLUMNS - MODE_LABEL_COLUMNS - steadyHint.length - SEPARATOR.length
-  return {
-    idle: hasShortcuts ? base - SHORTCUTS_HINT.length - SEPARATOR.length : base,
-    working: base - INTERRUPT_HINT.length - SEPARATOR.length,
-  }
+  const roomBeside = (hint: string) => columns - ROW_MARGIN_COLUMNS - MODE_LABEL_COLUMNS - hint.length - SEPARATOR.length
+  const steadyItems = row.hint.split(SEPARATOR).filter(item => !item.endsWith(' to interrupt') && item !== SHORTCUTS_HINT)
+  const steady = roomBeside(steadyItems.join(SEPARATOR))
+  const idle = row.hasShortcuts ? steady - SHORTCUTS_HINT.length - SEPARATOR.length : steady
+  const working = steady - INTERRUPT_HINT.length - SEPARATOR.length
+  const onScreen = roomBeside(now.hint)
+  return now.isWorking ? { idle, working: Math.min(working, onScreen) } : { idle: Math.min(idle, onScreen), working }
 }
