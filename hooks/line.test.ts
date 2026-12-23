@@ -80,19 +80,19 @@ describe('usageLine', () => {
           { kind: 'seven_day', percent: 81, resetsInMs: (2 * 24 + 6) * 3_600_000 },
         ],
       }),
-    ).toBe('Opus 5.5 · 7d: 81% used ↺2d06h · 5h: 63% used ↺1h44m · 317k/1M · cache 51m')
+    ).toBe('Opus 5.5 · 7d: 81% ↺2d06h · 5h: 63% ↺1h44m · 317k/1M · cache 51m')
   })
   test('drops the countdown once the window has reset', async () => {
-    expect(usageLine({ limits: [{ kind: 'five_hour', percent: 30, resetsInMs: -5 }] })).toBe('5h: 30% used')
+    expect(usageLine({ limits: [{ kind: 'five_hour', percent: 30, resetsInMs: -5 }] })).toBe('5h: 30%')
   })
   test('shows every limit however little is used', async () => {
     expect(
       usageLine({ limits: [{ kind: 'five_hour', percent: 0 }, { kind: 'seven_day', percent: 1, resetsInMs: 41 * 60_000 }] }),
-    ).toBe('7d: 1% used ↺41m · 5h: 0% used')
+    ).toBe('7d: 1% ↺41m · 5h: 0%')
   })
-  test('says used at the limit, and for a kind it does not know', async () => {
-    expect(usageLine({ limits: [{ kind: 'five_hour', percent: 100 }] })).toBe('5h: 100% used')
-    expect(usageLine({ limits: [{ kind: 'spend_limit', percent: 40 }] })).toBe('spend_limit: 40% used')
+  test('draws a limit at 100%, and a kind it does not know', async () => {
+    expect(usageLine({ limits: [{ kind: 'five_hour', percent: 100 }] })).toBe('5h: 100%')
+    expect(usageLine({ limits: [{ kind: 'spend_limit', percent: 40 }] })).toBe('spend_limit: 40%')
   })
   test('draws the rest when no limit is reported', async () => {
     expect(usageLine({ model: 'claude-opus-5-5', limits: [] })).toBe('Opus 5.5')
@@ -117,7 +117,7 @@ describe('cache', () => {
   const plan = [{ kind: 'five_hour', percent: 10 }]
   const warm = (leftMs: number) => ({ isWarm: true, leftMs, recacheTokens: 412_000 })
   test('counts down while warm', async () => {
-    expect(usageLine({ cache: warm(51 * 60_000), limits: plan })).toBe('5h: 10% used · cache 51m')
+    expect(usageLine({ cache: warm(51 * 60_000), limits: plan })).toBe('5h: 10% · cache 51m')
     expect(usageLine({ cache: warm(3 * 60_000) })).toBe('cache 3m')
   })
   test('is cold from its last minute, with the tokens the next message re-writes', async () => {
@@ -141,7 +141,7 @@ describe('cache', () => {
       'cache miss: messages rewritten',
     )
     expect(usageLine({ cache: { ...warm(51 * 60_000), missCause: 'tools_changed' }, limits: plan })).toBe(
-      '5h: 10% used · cache miss: tools',
+      '5h: 10% · cache miss: tools',
     )
   })
   test('lets the cold warning win over a miss', async () => {
@@ -157,10 +157,10 @@ describe('cache', () => {
     expect(usageLine({ cache: { isWarm: true, leftMs: 51 * 60_000, missCause: 'model_changed' } })).toBe('cache compacted')
   })
   test('is absent without a cache and hidden while a turn runs', async () => {
-    expect(usageLine({ limits: plan })).toBe('5h: 10% used')
-    expect(usageLine({ cache: warm(51 * 60_000), limits: plan }, true)).toBe('5h: 10% used')
-    expect(usageLine({ cache: { isWarm: false }, limits: plan }, true)).toBe('5h: 10% used')
-    expect(usageLine({ cache: { isWarm: false, missCause: 'model_changed' }, limits: plan }, true)).toBe('5h: 10% used')
+    expect(usageLine({ limits: plan })).toBe('5h: 10%')
+    expect(usageLine({ cache: warm(51 * 60_000), limits: plan }, true)).toBe('5h: 10%')
+    expect(usageLine({ cache: { isWarm: false }, limits: plan }, true)).toBe('5h: 10%')
+    expect(usageLine({ cache: { isWarm: false, missCause: 'model_changed' }, limits: plan }, true)).toBe('5h: 10%')
   })
 })
 
@@ -177,41 +177,57 @@ describe('a line with less room', () => {
     ],
   })
   const low = usage(34, 12)
-  const full = 'Opus 5.6 (1M) · 7d: 34% used ↺3d04h · 5h: 12% used ↺1h44m · 182k/400k · cache 51m'
+  const full = 'Opus 5.6 (1M) · 7d: 34% ↺3d04h · 5h: 12% ↺1h44m · 182k/400k · cache 51m'
+  // Room that only the idle line can run out of
+  const idle = (columns: number) => ({ idle: columns, working: Number.POSITIVE_INFINITY })
   test('draws everything when it fits, or when the room is unknown', async () => {
     expect(usageLine(low)).toBe(full)
-    expect(usageLine(low, false, 81)).toBe(full)
+    expect(usageLine(low, false, idle(71))).toBe(full)
   })
   test('gives up one more part at each width it no longer fits', async () => {
     const steps: [number, string][] = [
-      [80, 'Opus 5.6 · 7d: 34% used ↺3d04h · 5h: 12% used ↺1h44m · 182k/400k · cache 51m'],
-      [75, 'Opus 5.6 · 7d: 34% ↺3d04h · 5h: 12% ↺1h44m · 182k/400k · cache 51m'],
+      [70, 'Opus 5.6 · 7d: 34% ↺3d04h · 5h: 12% ↺1h44m · 182k/400k · cache 51m'],
       [65, 'Opus 5.6 · 5h: 12% ↺1h44m · 182k/400k · cache 51m'],
       [48, 'Opus 5.6 · 182k/400k · cache 51m'],
       [31, '182k/400k · cache 51m'],
     ]
     for (const [room, line] of steps) {
-      expect(usageLine(low, false, room)).toBe(line)
-      expect(usageLine(low, false, line.length)).toBe(line)
+      expect(usageLine(low, false, idle(room))).toBe(line)
+      expect(usageLine(low, false, idle(line.length))).toBe(line)
     }
   })
-  test('keeps a limit from 50% used', async () => {
-    expect(usageLine(usage(50, 49), false, 31)).toBe('7d: 50% ↺3d04h · 182k/400k · cache 51m')
-    expect(usageLine(usage(49, 50), false, 31)).toBe('5h: 50% ↺1h44m · 182k/400k · cache 51m')
+  test('shows the same parts idle and mid-turn, whichever has less room', async () => {
+    const idleTight = { idle: 70, working: 70 }
+    expect(usageLine(low, false, idleTight)).toBe('Opus 5.6 · 7d: 34% ↺3d04h · 5h: 12% ↺1h44m · 182k/400k · cache 51m')
+    expect(usageLine(low, true, idleTight)).toBe('Opus 5.6 · 7d: 34% ↺3d04h · 5h: 12% ↺1h44m · 182k/400k')
+    // The full mid-turn line is 59 long, so 58 doesn't fit it
+    const turnTight = { idle: 77, working: 58 }
+    expect(usageLine(low, false, turnTight)).toBe('Opus 5.6 · 7d: 34% ↺3d04h · 5h: 12% ↺1h44m · 182k/400k · cache 51m')
+    expect(usageLine(low, true, turnTight)).toBe('Opus 5.6 · 7d: 34% ↺3d04h · 5h: 12% ↺1h44m · 182k/400k')
+    expect(usageLine(low, true, { idle: 78, working: 59 })).toBe('Opus 5.6 (1M) · 7d: 34% ↺3d04h · 5h: 12% ↺1h44m · 182k/400k')
+  })
+  test('keeps a limit that reads 50% or more', async () => {
+    expect(usageLine(usage(50, 49), false, idle(31))).toBe('7d: 50% ↺3d04h · 182k/400k · cache 51m')
+    expect(usageLine(usage(49, 50), false, idle(31))).toBe('5h: 50% ↺1h44m · 182k/400k · cache 51m')
+    expect(usageLine(usage(49.5, 49.4), false, idle(31))).toBe('7d: 50% ↺3d04h · 182k/400k · cache 51m')
   })
   test('never gives up the alert, context, or cache, even with no room', async () => {
     const heavy = { ...low, usedTokens: 317_000, cache: { isWarm: false, recacheTokens: 412_000 } }
-    expect(usageLine(heavy, false, 0)).toBe('⚠ hand off · 317k/400k · cache cold ~412k')
+    expect(usageLine(heavy, false, idle(0))).toBe('317k/400k ⚠ hand off · cache cold ~412k')
   })
 })
 
 describe('tailRoom', () => {
-  test('leaves out the text ahead of the tail', async () => {
-    // Indent 2, `⏵⏵ accept edits on` 18 and a space, hint 24, ` · ` 3, right edge 3
-    expect(tailRoom(150, '(shift+tab to cycle) · x')).toBe(150 - 2 - 19 - 24 - 3 - 3)
+  // Indent 2, `⏵⏵ accept edits on` 18 and a space, hint 24, ` · ` 3, right edge 3
+  const room = { idle: 150 - 2 - 19 - 24 - 3 - 3, working: 150 - 2 - 19 - 24 - 3 - 3 - 19 }
+  test('leaves out the text ahead of the tail, and mid-turn the interrupt hint too', async () => {
+    expect(tailRoom(150, '(shift+tab to cycle) · x')).toEqual(room)
+  })
+  test('is the same mid-turn, when the hint already holds the interrupt hint', async () => {
+    expect(tailRoom(150, '(shift+tab to cycle) · esc to interrupt · x')).toEqual(room)
   })
   test('is unlimited when the width is unknown', async () => {
-    expect(tailRoom(undefined, 'hint')).toBe(Number.POSITIVE_INFINITY)
+    expect(tailRoom(undefined, 'hint')).toEqual({ idle: Number.POSITIVE_INFINITY, working: Number.POSITIVE_INFINITY })
   })
 })
 
@@ -241,16 +257,16 @@ describe('newMissCause', () => {
 
 describe('hand-off alert', () => {
   const window = 400_000
-  test('leads the line from 75% of the compaction window', async () => {
+  test('follows the context figure from 75% of the compaction window', async () => {
     expect(usageLine({ usedTokens: 299_999, windowTokens: window })).toBe('300k/400k')
-    expect(usageLine({ usedTokens: 300_000, windowTokens: window })).toBe('⚠ hand off · 300k/400k')
+    expect(usageLine({ usedTokens: 300_000, windowTokens: window })).toBe('300k/400k ⚠ hand off')
   })
   test('follows the window it is given', async () => {
     expect(usageLine({ usedTokens: 300_000, windowTokens: 1_000_000 })).toBe('300k/1M')
-    expect(usageLine({ usedTokens: 750_000, windowTokens: 1_000_000 })).toBe('⚠ hand off · 750k/1M')
+    expect(usageLine({ usedTokens: 750_000, windowTokens: 1_000_000 })).toBe('750k/1M ⚠ hand off')
   })
   test('ignores rate limits, which a fresh session would not reset', async () => {
-    expect(usageLine({ limits: [{ kind: 'five_hour', percent: 95 }] })).toBe('5h: 95% used')
+    expect(usageLine({ limits: [{ kind: 'five_hour', percent: 95 }] })).toBe('5h: 95%')
   })
   test('needs a reading and a window to fire', async () => {
     expect(usageLine({ windowTokens: window })).toBe('')

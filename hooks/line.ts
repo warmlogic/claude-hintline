@@ -13,16 +13,17 @@ const NON_CHANGE_CAUSES = new Set(['ttl_expired_5m', 'ttl_expired_1h', 'likely_s
 // Past this share of the compaction window, a fresh session is cheaper than
 // carrying this one on, and the next auto-compact is near.
 const HANDOFF_WINDOW_SHARE = 0.75
-// A line too long for its row gives up limits only below this much used.
+// A line too long for its row gives up only limits that read below this much used.
 const KEEP_LIMIT_PERCENT = 50
 // How many parts a line can give up (`usageLine`).
-const MAX_CUTS = 5
+const MAX_CUTS = 4
 // The hint row's indent (2) and the cells left empty at its right edge (3).
 const ROW_MARGIN_COLUMNS = 5
 // `⏵⏵ accept edits on ` with its space. Bypass mode's label is longer, so there the
 // end of a tight line is cut; allowing for it would narrow lines that fit in every other mode.
 const MODE_LABEL_COLUMNS = 19
 const SEPARATOR_COLUMNS = ' · '.length
+const INTERRUPT_HINT = 'esc to interrupt · '
 
 const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
@@ -130,45 +131,59 @@ function cachePart(cache: Usage['cache']): string | undefined {
 function drawLine(usage: Usage, isWorking: boolean, cuts: number): string {
   const parts: string[] = []
   const { model, modelWindowTokens, usedTokens, windowTokens } = usage
-  const hasContext = usedTokens !== undefined && windowTokens !== undefined
-  if (hasContext && usedTokens >= windowTokens * HANDOFF_WINDOW_SHARE) parts.push('⚠ hand off')
-  if (model && cuts < 5) {
+  if (model && cuts < 4) {
     const tag = modelWindowTokens === undefined || cuts >= 1 ? '' : ` (${tokens(modelWindowTokens)})`
     parts.push(`${prettyModel(model)}${tag}`)
   }
-  const used = cuts >= 2 ? '' : ' used'
   orderLimits(usage.limits ?? []).forEach((limit, i, all) => {
     const isShortest = i === all.length - 1
-    if (limit.percent < KEEP_LIMIT_PERCENT && cuts >= (isShortest ? 4 : 3)) return
+    // Rounded, so what is kept follows the figure on screen
+    const percent = Math.round(limit.percent)
+    if (percent < KEEP_LIMIT_PERCENT && cuts >= (isShortest ? 3 : 2)) return
     const remaining = limit.resetsInMs
     const reset = remaining !== undefined && remaining > 0 ? ` ↺${countdown(remaining)}` : ''
-    parts.push(`${windowLabel(limit.kind)}: ${Math.round(limit.percent)}%${used}${reset}`)
+    parts.push(`${windowLabel(limit.kind)}: ${percent}%${reset}`)
   })
-  if (hasContext) parts.push(`${tokens(usedTokens)}/${tokens(windowTokens)}`)
+  if (usedTokens !== undefined && windowTokens !== undefined) {
+    const alert = usedTokens >= windowTokens * HANDOFF_WINDOW_SHARE ? ' ⚠ hand off' : ''
+    parts.push(`${tokens(usedTokens)}/${tokens(windowTokens)}${alert}`)
+  }
   const cache = isWorking ? undefined : cachePart(usage.cache)
   if (cache) parts.push(cache)
   return parts.join(' · ')
 }
 
+/** The columns the line has while idle, and while a turn runs. */
+export type Room = { idle: number; working: number }
+
+const UNLIMITED_ROOM: Room = { idle: Number.POSITIVE_INFINITY, working: Number.POSITIVE_INFINITY }
+
 /**
- * `⚠ hand off · Opus 5.5 (1M) · 7d: 58% used ↺3d04h · 5h: 63% used ↺1h44m · 317k/400k · cache 51m`,
- * slowest to change first after the alert. Each part is dropped when unknown; the
- * cache part also while a turn runs, since each request renews the cache.
+ * `Opus 5.5 (1M) · 7d: 58% ↺3d04h · 5h: 63% ↺1h44m · 317k/400k ⚠ hand off · cache 51m`,
+ * slowest to change first. Each part is dropped when unknown; the cache part
+ * also while a turn runs, since each request renews the cache.
  *
- * A line longer than `room` gives up one more part at a time until it fits:
- * the model's window, the word `used`, a longer limit under KEEP_LIMIT_PERCENT,
- * the shortest limit under it, the model. The rest always stays.
+ * A line that doesn't fit gives up one more part at a time until it does: the
+ * model's window, the longer limits under KEEP_LIMIT_PERCENT, the shortest
+ * limit under it, the model. The rest always stays. It must fit both idle and
+ * mid-turn, whichever is drawn, so no part comes or goes with a turn but the cache.
  */
-export function usageLine(usage: Usage, isWorking = false, room = Number.POSITIVE_INFINITY): string {
-  let line = drawLine(usage, isWorking, 0)
-  for (let cuts = 1; cuts <= MAX_CUTS && line.length > room; cuts++) line = drawLine(usage, isWorking, cuts)
-  return line
+export function usageLine(usage: Usage, isWorking = false, room: Room = UNLIMITED_ROOM): string {
+  const fits = (cuts: number) =>
+    drawLine(usage, false, cuts).length <= room.idle && drawLine(usage, true, cuts).length <= room.working
+  let cuts = 0
+  while (cuts < MAX_CUTS && !fits(cuts)) cuts++
+  return drawLine(usage, isWorking, cuts)
 }
 
 /**
  * The columns left for the tail after Claude Code's own text. `hint` lacks the
- * mode label ahead of it (`⏵⏵ auto mode on`), so MODE_LABEL_COLUMNS stands in for it.
+ * mode label ahead of it (`⏵⏵ auto mode on`), so MODE_LABEL_COLUMNS stands in
+ * for it. INTERRUPT_HINT shows only mid-turn, so it counts against that room alone.
  */
-export function tailRoom(columns: number | undefined, hint: string): number {
-  return columns === undefined ? Number.POSITIVE_INFINITY : columns - ROW_MARGIN_COLUMNS - MODE_LABEL_COLUMNS - hint.length - SEPARATOR_COLUMNS
+export function tailRoom(columns: number | undefined, hint: string): Room {
+  if (columns === undefined) return UNLIMITED_ROOM
+  const hintColumns = hint.replace(INTERRUPT_HINT, '').length
+  const idle = columns - ROW_MARGIN_COLUMNS - MODE_LABEL_COLUMNS - hintColumns - SEPARATOR_COLUMNS
+  return { idle, working: idle - INTERRUPT_HINT.length }
 }
