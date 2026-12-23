@@ -22,8 +22,10 @@ const ROW_MARGIN_COLUMNS = 5
 // `⏵⏵ accept edits on ` with its space. Bypass mode's label is longer, so there the
 // end of a tight line is cut; allowing for it would narrow lines that fit in every other mode.
 const MODE_LABEL_COLUMNS = 19
-const SEPARATOR_COLUMNS = ' · '.length
-const INTERRUPT_HINT = 'esc to interrupt · '
+const SEPARATOR = ' · '
+const INTERRUPT_HINT = 'esc to interrupt'
+// Shows only in manual mode, idle, and without a status line command
+const SHORTCUTS_HINT = '? for shortcuts'
 
 const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
@@ -150,7 +152,7 @@ function drawLine(usage: Usage, isWorking: boolean, cuts: number): string {
   }
   const cache = isWorking ? undefined : cachePart(usage.cache)
   if (cache) parts.push(cache)
-  return parts.join(' · ')
+  return parts.join(SEPARATOR)
 }
 
 /** The columns the line has while idle, and while a turn runs. */
@@ -179,11 +181,16 @@ export function usageLine(usage: Usage, isWorking = false, room: Room = UNLIMITE
 /**
  * The columns left for the tail after Claude Code's own text. `hint` lacks the
  * mode label ahead of it (`⏵⏵ auto mode on`), so MODE_LABEL_COLUMNS stands in
- * for it. INTERRUPT_HINT shows only mid-turn, so it counts against that room alone.
+ * for it. Two hints come and go with a turn, so each
+ * counts against its own state's room, whichever is on the row now: INTERRUPT_HINT
+ * mid-turn and, in manual mode, SHORTCUTS_HINT idle.
  */
-export function tailRoom(columns: number | undefined, hint: string): Room {
+export function tailRoom(columns: number | undefined, hint: string, isManual = false): Room {
   if (columns === undefined) return UNLIMITED_ROOM
-  const hintColumns = hint.replace(INTERRUPT_HINT, '').length
-  const idle = columns - ROW_MARGIN_COLUMNS - MODE_LABEL_COLUMNS - hintColumns - SEPARATOR_COLUMNS
-  return { idle, working: idle - INTERRUPT_HINT.length }
+  const steadyHint = hint.split(SEPARATOR).filter(item => item !== INTERRUPT_HINT && item !== SHORTCUTS_HINT).join(SEPARATOR)
+  const base = columns - ROW_MARGIN_COLUMNS - MODE_LABEL_COLUMNS - steadyHint.length - SEPARATOR.length
+  return {
+    idle: isManual ? base - SHORTCUTS_HINT.length - SEPARATOR.length : base,
+    working: base - INTERRUPT_HINT.length - SEPARATOR.length,
+  }
 }

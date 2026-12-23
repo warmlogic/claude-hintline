@@ -226,6 +226,18 @@ describe('tailRoom', () => {
   test('is the same mid-turn, when the hint already holds the interrupt hint', async () => {
     expect(tailRoom(150, '(shift+tab to cycle) · esc to interrupt · x')).toEqual(room)
   })
+  test('is the same mid-turn wherever the interrupt hint sits', async () => {
+    expect(tailRoom(150, '(shift+tab to cycle) · esc to interrupt')).toEqual(tailRoom(150, '(shift+tab to cycle)'))
+    expect(tailRoom(150, 'esc to interrupt')).toEqual(tailRoom(150, ''))
+  })
+  test('is the same mid-turn in manual mode, where the interrupt hint replaces the shortcuts hint', async () => {
+    // Less room than other modes only while idle: `? for shortcuts · ` is 18
+    const base = 150 - 2 - 19 - '← 1 agent'.length - 3 - 3
+    const manual = { idle: base - 18, working: base - 19 }
+    expect(tailRoom(150, '? for shortcuts · ← 1 agent', true)).toEqual(manual)
+    expect(tailRoom(150, 'esc to interrupt · ← 1 agent', true)).toEqual(manual)
+    expect(tailRoom(150, 'esc to interrupt · ← 1 agent')).toEqual({ idle: base, working: base - 19 })
+  })
   test('is unlimited when the width is unknown', async () => {
     expect(tailRoom(undefined, 'hint')).toEqual({ idle: Number.POSITIVE_INFINITY, working: Number.POSITIVE_INFINITY })
   })

@@ -8,6 +8,8 @@ import { newMissCause, tailRoom, usageLine } from './line'
 const COUNTDOWN_REFRESH_MS = 30_000
 
 const usage = atom({ plugin: 'hintline', key: 'usage' } as const, null)
+// Claude Code's permission mode; `default` is the one its footer calls manual.
+const mode = { plugin: 'engine', key: 'mode' } as const
 
 /**
  * The compaction window (`/context`'s auto-compact window), or undefined when
@@ -119,7 +121,8 @@ export const register: Register = on => {
   // plugin that appends its own piece lands after it whichever hook runs first.
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
     const current = await read($, usage)
-    const text = current === null ? '' : usageLine(current, e.props.isWorking, tailRoom(e.viewport?.columns, e.props.hint))
+    const isManual = (await read($, mode)) === 'default'
+    const text = current === null ? '' : usageLine(current, e.props.isWorking, tailRoom(e.viewport?.columns, e.props.hint, isManual))
     if (!text) return next(e)
     const tail = [text, e.props.tail].filter(Boolean).join(' · ')
     return next({ ...e, props: { ...e.props, tail } })
