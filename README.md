@@ -10,7 +10,7 @@ Session info for Claude Code that costs (almost) nothing to draw. Two pieces, us
 
   The cache part reads Claude Code's prompt-cache state and hides while Claude is working. `cache 51m` is the time until the cache expires. `cache cold ~412k` means it expired and the next message re-writes ~412k tokens (not the context size). `cache compacted` means the conversation was rewritten (a compaction, or old tool results cleared), so the next message builds a smaller cache (expected). `cache miss: model` means the last request missed the cache because of that change; it shows in place of the countdown while the cache is warm, until the next message. The part reads cold from its last minute, deliberately: the safe side for a cost warning. There's no cache part before the first reply or when Claude Code reports nothing (e.g., right after `/clear`). The context figure counts against the auto-compact window (`/context`'s `Auto-compact window`), not the model's full window, since that's where the conversation gets compacted; the `(1M)` after the model name is that full window. From 75% of the auto-compact window, the line starts with `⚠ hand off`: a fresh session is likely cheaper than carrying this one on, and auto-compact is near.
 
-  Each rate limit shows how much is used, then the time until it resets (`↺`). Every limit Claude Code reports is on the line, however little is used, the longest window first (a limit with no window length in its name, such as `spend_limit`, goes before those). The whole line runs from what changes slowest (the model) to what changes fastest (the cache). Labels come from the window's name (`five_hour` → `5h`), so a new window shows up without a code change; a name in any other shape is shown as given.
+  Each rate limit shows how much is used, then the time until it resets (`↺`). The line runs from what changes slowest (the model) to what changes fastest (the cache).
 
 - **`statusline/statusline.sh`** is an optional [status line](https://code.claude.com/docs/en/statusline) script for where the session is: the repo name (a clickable link to its `origin`), the path within it, the linked worktree, and the branch. Outside a repo it shows the `~`-relative path. It launches nothing but `/bin/bash` itself:
 
@@ -61,7 +61,7 @@ Repo links are [OSC 8](https://en.wikipedia.org/wiki/ANSI_escape_code#OSC) hyper
 ## Limits
 
 - The status line matches JSON fields with bash patterns rather than a JSON parser, so a working directory containing a literal `"` shows wrong. That's the price of launching nothing.
-- Claude Code cuts the usage line from the right when the terminal is too narrow: the cache part goes first, then context, then the shorter limits. The full line needs about 125 columns, and more with an alert.
+- On a narrow terminal, Claude Code cuts the usage line from the right.
 - The usage figures refresh after each turn and every 30 seconds, so the countdown can lag by up to half a minute.
 
 ## Development
