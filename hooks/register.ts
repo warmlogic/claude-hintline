@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
 import type { Usage } from '../types'
-import { newMissCause, usageLine } from './line'
+import { newMissCause, tailRoom, usageLine } from './line'
 
 // Refresh often enough for a countdown's minutes to stay right.
 const COUNTDOWN_REFRESH_MS = 30_000
@@ -119,7 +119,7 @@ export const register: Register = on => {
   // plugin that appends its own piece lands after it whichever hook runs first.
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
     const current = await read($, usage)
-    const text = current === null ? '' : usageLine(current, e.props.isWorking)
+    const text = current === null ? '' : usageLine(current, e.props.isWorking, tailRoom(e.viewport?.columns, e.props.hint))
     if (!text) return next(e)
     const tail = [text, e.props.tail].filter(Boolean).join(' · ')
     return next({ ...e, props: { ...e.props, tail } })

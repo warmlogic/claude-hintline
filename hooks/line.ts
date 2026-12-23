@@ -13,6 +13,15 @@ const NON_CHANGE_CAUSES = new Set(['ttl_expired_5m', 'ttl_expired_1h', 'likely_s
 // Past this share of the compaction window, a fresh session is cheaper than
 // carrying this one on, and the next auto-compact is near.
 const HANDOFF_WINDOW_SHARE = 0.75
+// A line too long for its row gives up limits only below this much used.
+const KEEP_LIMIT_PERCENT = 50
+// How many parts a line can give up (`usageLine`).
+const MAX_CUTS = 5
+// The hint row's indent (2) and the cells left empty at its right edge (3).
+const ROW_MARGIN_COLUMNS = 5
+// `⏵⏵ bypass permissions on `, the longest mode label, with its space.
+const MODE_LABEL_COLUMNS = 25
+const SEPARATOR_COLUMNS = ' · '.length
 
 const NUMBER_WORDS: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
@@ -116,28 +125,49 @@ function cachePart(cache: Usage['cache']): string | undefined {
   return cache.missCause !== undefined ? `cache miss: ${missLabel(cache.missCause)}` : `cache ${countdown(cache.leftMs)}`
 }
 
-/**
- * `⚠ hand off · Opus 5.5 (1M) · 7d: 58% used ↺3d04h · 5h: 63% used ↺1h44m · 317k/400k · cache 51m`,
- * slowest to change first after the alert. Each part is dropped when unknown; the
- * cache part also while a turn runs, since each request renews the cache.
- */
-export function usageLine(usage: Usage, isWorking = false): string {
-  const limits = usage.limits ?? []
+/** One draw of the line, giving up the first `cuts` parts of the list in `usageLine`'s doc. */
+function drawLine(usage: Usage, isWorking: boolean, cuts: number): string {
   const parts: string[] = []
-  const { usedTokens, windowTokens } = usage
+  const { model, modelWindowTokens, usedTokens, windowTokens } = usage
   const hasContext = usedTokens !== undefined && windowTokens !== undefined
   if (hasContext && usedTokens >= windowTokens * HANDOFF_WINDOW_SHARE) parts.push('⚠ hand off')
-  if (usage.model) {
-    const { modelWindowTokens } = usage
-    parts.push(modelWindowTokens === undefined ? prettyModel(usage.model) : `${prettyModel(usage.model)} (${tokens(modelWindowTokens)})`)
+  if (model && cuts < 5) {
+    const tag = modelWindowTokens === undefined || cuts >= 1 ? '' : ` (${tokens(modelWindowTokens)})`
+    parts.push(`${prettyModel(model)}${tag}`)
   }
-  for (const limit of orderLimits(limits)) {
+  const used = cuts >= 2 ? '' : ' used'
+  orderLimits(usage.limits ?? []).forEach((limit, i, all) => {
+    const isShortest = i === all.length - 1
+    if (limit.percent < KEEP_LIMIT_PERCENT && cuts >= (isShortest ? 4 : 3)) return
     const remaining = limit.resetsInMs
     const reset = remaining !== undefined && remaining > 0 ? ` ↺${countdown(remaining)}` : ''
-    parts.push(`${windowLabel(limit.kind)}: ${Math.round(limit.percent)}% used${reset}`)
-  }
+    parts.push(`${windowLabel(limit.kind)}: ${Math.round(limit.percent)}%${used}${reset}`)
+  })
   if (hasContext) parts.push(`${tokens(usedTokens)}/${tokens(windowTokens)}`)
   const cache = isWorking ? undefined : cachePart(usage.cache)
   if (cache) parts.push(cache)
   return parts.join(' · ')
+}
+
+/**
+ * `⚠ hand off · Opus 5.5 (1M) · 7d: 58% used ↺3d04h · 5h: 63% used ↺1h44m · 317k/400k · cache 51m`,
+ * slowest to change first after the alert. Each part is dropped when unknown; the
+ * cache part also while a turn runs, since each request renews the cache.
+ *
+ * A line longer than `room` gives up one more part at a time until it fits:
+ * the model's window, the word `used`, a longer limit under KEEP_LIMIT_PERCENT,
+ * the shortest limit under it, the model. The rest always stays.
+ */
+export function usageLine(usage: Usage, isWorking = false, room = Number.POSITIVE_INFINITY): string {
+  let line = drawLine(usage, isWorking, 0)
+  for (let cuts = 1; cuts <= MAX_CUTS && line.length > room; cuts++) line = drawLine(usage, isWorking, cuts)
+  return line
+}
+
+/**
+ * The columns left for the tail after Claude Code's own text. `hint` lacks the
+ * mode label ahead of it (`⏵⏵ auto mode on`), so the longest one is assumed.
+ */
+export function tailRoom(columns: number | undefined, hint: string): number {
+  return columns === undefined ? Number.POSITIVE_INFINITY : columns - ROW_MARGIN_COLUMNS - MODE_LABEL_COLUMNS - hint.length - SEPARATOR_COLUMNS
 }

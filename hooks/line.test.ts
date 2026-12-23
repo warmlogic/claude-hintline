@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { countdown, newMissCause, orderLimits, prettyModel, tokens, usageLine, windowLabel } from './line'
+import { countdown, newMissCause, orderLimits, prettyModel, tailRoom, tokens, usageLine, windowLabel } from './line'
 
 describe('prettyModel', () => {
   test('names a model ID the way people say it', async () => {
@@ -161,6 +161,57 @@ describe('cache', () => {
     expect(usageLine({ cache: warm(51 * 60_000), limits: plan }, true)).toBe('5h: 10% used')
     expect(usageLine({ cache: { isWarm: false }, limits: plan }, true)).toBe('5h: 10% used')
     expect(usageLine({ cache: { isWarm: false, missCause: 'model_changed' }, limits: plan }, true)).toBe('5h: 10% used')
+  })
+})
+
+describe('a line with less room', () => {
+  const usage = (weekly: number, fiveHour: number) => ({
+    model: 'claude-opus-5-6',
+    modelWindowTokens: 1_000_000,
+    usedTokens: 182_000,
+    windowTokens: 400_000,
+    cache: { isWarm: true, leftMs: 51 * 60_000, recacheTokens: 182_000 },
+    limits: [
+      { kind: 'five_hour', percent: fiveHour, resetsInMs: (1 * 60 + 44) * 60_000 },
+      { kind: 'seven_day', percent: weekly, resetsInMs: (3 * 24 + 4) * 3_600_000 },
+    ],
+  })
+  const low = usage(34, 12)
+  const full = 'Opus 5.6 (1M) · 7d: 34% used ↺3d04h · 5h: 12% used ↺1h44m · 182k/400k · cache 51m'
+  test('draws everything when it fits, or when the room is unknown', async () => {
+    expect(usageLine(low)).toBe(full)
+    expect(usageLine(low, false, 81)).toBe(full)
+  })
+  test('gives up one more part at each width it no longer fits', async () => {
+    const steps: [number, string][] = [
+      [80, 'Opus 5.6 · 7d: 34% used ↺3d04h · 5h: 12% used ↺1h44m · 182k/400k · cache 51m'],
+      [75, 'Opus 5.6 · 7d: 34% ↺3d04h · 5h: 12% ↺1h44m · 182k/400k · cache 51m'],
+      [65, 'Opus 5.6 · 5h: 12% ↺1h44m · 182k/400k · cache 51m'],
+      [48, 'Opus 5.6 · 182k/400k · cache 51m'],
+      [31, '182k/400k · cache 51m'],
+    ]
+    for (const [room, line] of steps) {
+      expect(usageLine(low, false, room)).toBe(line)
+      expect(usageLine(low, false, line.length)).toBe(line)
+    }
+  })
+  test('keeps a limit from 50% used', async () => {
+    expect(usageLine(usage(50, 49), false, 31)).toBe('7d: 50% ↺3d04h · 182k/400k · cache 51m')
+    expect(usageLine(usage(49, 50), false, 31)).toBe('5h: 50% ↺1h44m · 182k/400k · cache 51m')
+  })
+  test('never gives up the alert, context, or cache, even with no room', async () => {
+    const heavy = { ...low, usedTokens: 317_000, cache: { isWarm: false, recacheTokens: 412_000 } }
+    expect(usageLine(heavy, false, 0)).toBe('⚠ hand off · 317k/400k · cache cold ~412k')
+  })
+})
+
+describe('tailRoom', () => {
+  test('leaves out the text ahead of the tail', async () => {
+    // Indent 2, longest mode label 24 and a space, hint 24, ` · ` 3, right edge 3
+    expect(tailRoom(150, '(shift+tab to cycle) · x')).toBe(150 - 2 - 25 - 24 - 3 - 3)
+  })
+  test('is unlimited when the width is unknown', async () => {
+    expect(tailRoom(undefined, 'hint')).toBe(Number.POSITIVE_INFINITY)
   })
 })
 

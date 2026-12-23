@@ -61,7 +61,7 @@ Repo links are [OSC 8](https://en.wikipedia.org/wiki/ANSI_escape_code#OSC) hyper
 ## Limits
 
 - The status line matches JSON fields with bash patterns rather than a JSON parser, so a working directory containing a literal `"` shows wrong. That's the price of launching nothing.
-- On a narrow terminal, Claude Code cuts the usage line from the right.
+- On a narrow terminal, the usage line shows fewer parts, keeping context, the cache, and any limit that's at least half used.
 - The usage figures refresh after each turn and every 30 seconds, so the countdown can lag by up to half a minute.
 
 ## Development
