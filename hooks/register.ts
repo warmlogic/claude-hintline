@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
 import type { Usage } from '../types'
-import { newMissCause, usageLine } from './line'
+import { newMissCause, restingRow, tailRoom, usageLine } from './line'
+import type { RestingRow } from './line'
 
 // Refresh often enough for a countdown's minutes to stay right.
 const COUNTDOWN_REFRESH_MS = 30_000
@@ -66,6 +67,8 @@ export const register: Register = on => {
   let missBaseline: readonly string[] | undefined
   // Changes only with the model or settings, which a turn picks up.
   let compactWindow: number | undefined
+  // The hint row the line is measured against, which typing doesn't change.
+  let row: RestingRow | undefined
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
@@ -119,7 +122,9 @@ export const register: Register = on => {
   // plugin that appends its own piece lands after it whichever hook runs first.
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
     const current = await read($, usage)
-    const text = current === null ? '' : usageLine(current, e.props.isWorking)
+    row = restingRow(row, e.props)
+    const room = tailRoom(e.viewport?.columns, row, e.props)
+    const text = current === null ? '' : usageLine(current, e.props.isWorking, room)
     if (!text) return next(e)
     const tail = [text, e.props.tail].filter(Boolean).join(' · ')
     return next({ ...e, props: { ...e.props, tail } })

@@ -5,10 +5,10 @@ Session info for Claude Code that costs (almost) nothing to draw. Two pieces, us
 - **The plugin** adds model, context, prompt-cache, and rate-limit usage to the dim hint line under the prompt, drawn in-process by a [mod](https://code.claude.com/docs/en/plugins/mods/reference.md) (function hooks), so it launches no processes:
 
   ```text
-  Opus 5.5 (1M) · 7d: 58% used ↺3d04h · 5h: 63% used ↺1h44m · 182k/400k · cache 51m
+  Opus 5.5 (1M) · 7d: 58% ↺3d04h · 5h: 63% ↺1h44m · 182k/400k · cache 51m
   ```
 
-  The cache part reads Claude Code's prompt-cache state and hides while Claude is working. `cache 51m` is the time until the cache expires. `cache cold ~412k` means it expired and the next message re-writes ~412k tokens (not the context size). `cache compacted` means the conversation was rewritten (a compaction, or old tool results cleared), so the next message builds a smaller cache (expected). `cache miss: model` means the last request missed the cache because of that change; it shows in place of the countdown while the cache is warm, until the next message. The part reads cold from its last minute, deliberately: the safe side for a cost warning. There's no cache part before the first reply or when Claude Code reports nothing (e.g., right after `/clear`). The context figure counts against the auto-compact window (`/context`'s `Auto-compact window`), not the model's full window, since that's where the conversation gets compacted; the `(1M)` after the model name is that full window. From 75% of the auto-compact window, the line starts with `⚠ hand off`: a fresh session is likely cheaper than carrying this one on, and auto-compact is near.
+  The cache part reads Claude Code's prompt-cache state and hides while Claude is working. `cache 51m` is the time until the cache expires. `cache cold ~412k` means it expired and the next message re-writes ~412k tokens (not the context size). `cache compacted` means the conversation was rewritten (a compaction, or old tool results cleared), so the next message builds a smaller cache (expected). `cache miss: model` means the last request missed the cache because of that change; it shows in place of the countdown while the cache is warm, until the next message. The part reads cold from its last minute, deliberately: the safe side for a cost warning. There's no cache part before the first reply or when Claude Code reports nothing (e.g., right after `/clear`). The context figure counts against the auto-compact window (`/context`'s `Auto-compact window`), not the model's full window, since that's where the conversation gets compacted; the `(1M)` after the model name is that full window. From 75% of the auto-compact window, `⚠ hand off` follows the figure: a fresh session is likely cheaper than carrying this one on, and auto-compact is near.
 
   Each rate limit shows how much is used, then the time until it resets (`↺`). The line runs from what changes slowest (the model) to what changes fastest (the cache).
 
@@ -61,7 +61,7 @@ Repo links are [OSC 8](https://en.wikipedia.org/wiki/ANSI_escape_code#OSC) hyper
 ## Limits
 
 - The status line matches JSON fields with bash patterns rather than a JSON parser, so a working directory containing a literal `"` shows wrong. That's the price of launching nothing.
-- On a narrow terminal, Claude Code cuts the usage line from the right.
+- On a narrow terminal, the usage line shows fewer parts, keeping context, the cache, and any limit that's at least half used.
 - The usage figures refresh after each turn and every 30 seconds, so the countdown can lag by up to half a minute.
 
 ## Development
