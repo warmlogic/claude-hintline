@@ -24,7 +24,7 @@ const ROW_MARGIN_COLUMNS = 5
 const MODE_LABEL_COLUMNS = 19
 const SEPARATOR = ' · '
 const INTERRUPT_HINT = 'esc to interrupt'
-// Shows only in manual mode, idle, and without a status line command
+// Shows only while idle, in manual mode without a status line command
 const SHORTCUTS_HINT = '? for shortcuts'
 
 const NUMBER_WORDS: Record<string, number> = {
@@ -178,19 +178,34 @@ export function usageLine(usage: Usage, isWorking = false, room: Room = UNLIMITE
   return drawLine(usage, isWorking, cuts)
 }
 
+/** The hint as last drawn with an empty prompt, and whether it held SHORTCUTS_HINT when last idle. */
+export type RestingRow = { hint: string; hasShortcuts: boolean }
+
+/**
+ * The row to measure for this draw. Typing hides some of the hint's items
+ * (`← 1 agent`), so a draft keeps the row from before it, and a turn hides
+ * SHORTCUTS_HINT, so it's remembered from the last idle draw: dropped parts
+ * don't come back until the next send, only to go again.
+ */
+export function restingRow(last: RestingRow | undefined, now: { hint: string; isDraft: boolean; isWorking: boolean }): RestingRow {
+  if (now.isDraft) return last ?? { hint: now.hint, hasShortcuts: false }
+  const hasShortcuts = now.isWorking ? (last?.hasShortcuts ?? false) : now.hint.split(SEPARATOR).includes(SHORTCUTS_HINT)
+  return { hint: now.hint, hasShortcuts }
+}
+
 /**
  * The columns left for the tail after Claude Code's own text. `hint` lacks the
  * mode label ahead of it (`⏵⏵ auto mode on`), so MODE_LABEL_COLUMNS stands in
  * for it. Two hints come and go with a turn, so each
  * counts against its own state's room, whichever is on the row now: INTERRUPT_HINT
- * mid-turn and, in manual mode, SHORTCUTS_HINT idle.
+ * mid-turn and, on a row that has it, SHORTCUTS_HINT idle.
  */
-export function tailRoom(columns: number | undefined, hint: string, isManual = false): Room {
+export function tailRoom(columns: number | undefined, hint: string, hasShortcuts = false): Room {
   if (columns === undefined) return UNLIMITED_ROOM
-  const steadyHint = hint.split(SEPARATOR).filter(item => item !== INTERRUPT_HINT && item !== SHORTCUTS_HINT).join(SEPARATOR)
+  const steadyHint = hint.split(SEPARATOR).filter(item => !item.endsWith(' to interrupt') && item !== SHORTCUTS_HINT).join(SEPARATOR)
   const base = columns - ROW_MARGIN_COLUMNS - MODE_LABEL_COLUMNS - steadyHint.length - SEPARATOR.length
   return {
-    idle: isManual ? base - SHORTCUTS_HINT.length - SEPARATOR.length : base,
+    idle: hasShortcuts ? base - SHORTCUTS_HINT.length - SEPARATOR.length : base,
     working: base - INTERRUPT_HINT.length - SEPARATOR.length,
   }
 }

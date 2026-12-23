@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { countdown, newMissCause, orderLimits, prettyModel, tailRoom, tokens, usageLine, windowLabel } from './line'
+import { countdown, newMissCause, orderLimits, prettyModel, restingRow, tailRoom, tokens, usageLine, windowLabel } from './line'
 
 describe('prettyModel', () => {
   test('names a model ID the way people say it', async () => {
@@ -229,17 +229,45 @@ describe('tailRoom', () => {
   test('is the same mid-turn wherever the interrupt hint sits', async () => {
     expect(tailRoom(150, '(shift+tab to cycle) · esc to interrupt')).toEqual(tailRoom(150, '(shift+tab to cycle)'))
     expect(tailRoom(150, 'esc to interrupt')).toEqual(tailRoom(150, ''))
+    // A rebound key
+    expect(tailRoom(150, 'ctrl+g to interrupt · x')).toEqual(tailRoom(150, 'x'))
   })
-  test('is the same mid-turn in manual mode, where the interrupt hint replaces the shortcuts hint', async () => {
-    // Less room than other modes only while idle: `? for shortcuts · ` is 18
+  test('keeps idle room for a shortcuts hint, which the interrupt hint replaces mid-turn', async () => {
+    // `? for shortcuts · ` is 18
     const base = 150 - 2 - 19 - '← 1 agent'.length - 3 - 3
-    const manual = { idle: base - 18, working: base - 19 }
-    expect(tailRoom(150, '? for shortcuts · ← 1 agent', true)).toEqual(manual)
-    expect(tailRoom(150, 'esc to interrupt · ← 1 agent', true)).toEqual(manual)
+    const withShortcuts = { idle: base - 18, working: base - 19 }
+    expect(tailRoom(150, '? for shortcuts · ← 1 agent', true)).toEqual(withShortcuts)
+    expect(tailRoom(150, 'esc to interrupt · ← 1 agent', true)).toEqual(withShortcuts)
     expect(tailRoom(150, 'esc to interrupt · ← 1 agent')).toEqual({ idle: base, working: base - 19 })
   })
   test('is unlimited when the width is unknown', async () => {
     expect(tailRoom(undefined, 'hint')).toEqual({ idle: Number.POSITIVE_INFINITY, working: Number.POSITIVE_INFINITY })
+  })
+})
+
+describe('restingRow', () => {
+  const idle = { isDraft: false, isWorking: false }
+  const working = { isDraft: false, isWorking: true }
+  const typing = { isDraft: true, isWorking: false }
+  test('follows the hint while the prompt is empty', async () => {
+    const row = restingRow(undefined, { ...idle, hint: 'a · ← 1 agent' })
+    expect(row).toEqual({ hint: 'a · ← 1 agent', hasShortcuts: false })
+    expect(restingRow(row, { ...idle, hint: 'a' })).toEqual({ hint: 'a', hasShortcuts: false })
+    expect(restingRow(row, { ...working, hint: 'a · esc to interrupt' })).toEqual({ hint: 'a · esc to interrupt', hasShortcuts: false })
+  })
+  test('holds the hint while typing, which hides items', async () => {
+    const row = restingRow(undefined, { ...idle, hint: 'a · ← 1 agent' })
+    expect(restingRow(row, { ...typing, hint: 'a' })).toEqual(row)
+    expect(restingRow(row, { ...typing, isWorking: true, hint: 'a' })).toEqual(row)
+    expect(restingRow(undefined, { ...typing, hint: 'a' })).toEqual({ hint: 'a', hasShortcuts: false })
+  })
+  test('remembers the shortcuts hint through a turn, only when it was on the row', async () => {
+    const row = restingRow(undefined, { ...idle, hint: '? for shortcuts · ← 1 agent' })
+    expect(row.hasShortcuts).toBe(true)
+    const typed = restingRow(row, { ...typing, hint: '' })
+    expect(restingRow(typed, { ...working, hint: 'esc to interrupt · ← 1 agent' }).hasShortcuts).toBe(true)
+    expect(restingRow(row, { ...idle, hint: '(shift+tab to cycle)' }).hasShortcuts).toBe(false)
+    expect(restingRow(undefined, { ...working, hint: 'esc to interrupt' }).hasShortcuts).toBe(false)
   })
 })
 
